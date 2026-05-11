@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+
+{% block title %}Devices | Sentinel AIO{% endblock %}
+
+{% block extra_css %}
+@keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.7); transform: scale(1); }
+    70% { box-shadow: 0 0 0 6px rgba(63, 185, 80, 0); transform: scale(1.1); }
+    100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0); transform: scale(1); }
+}
+@keyframes pulseDanger {
+    0% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0.7); transform: scale(1); }
+    70% { box-shadow: 0 0 0 6px rgba(248, 81, 73, 0); transform: scale(1.05); }
+    100% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0); transform: scale(1); }
+}
+{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in" style="display: flex; justify-content: space-between; align-items: flex-end;">
+    <div>
+        <h1 class="page-title">Devices</h1>
+        <p class="page-subtitle">Inventory of all unique units currently connected to the server.</p>
+    </div>
+    <form method="GET" style="display: flex; gap: 0.5rem;">
+        <input type="text" name="q" value="{{ query }}" placeholder="Search device ID..." style="padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-main);">
+        <button type="submit" class="nav-link" style="padding: 0.5rem 1rem; width: auto; justify-content: center;">Search</button>
+        {% if query %}
+        <a href="?" class="nav-link" style="padding: 0.5rem 1rem; width: auto; justify-content: center; background: rgba(248, 81, 73, 0.1); color: var(--danger);">Clear</a>
+        {% endif %}
+    </form>
+</div>
+
+<div class="table-container animate-in" style="animation-delay: 0.1s;">
+    <table>
+        <thead>
+            <tr>
+                <th>Device ID</th>
+                <th>Server Reception</th>
+                <th>SOH</th>
+                <th>Battery</th>
+                <th>Voltage</th>
+                <th>Temp</th>
+                <th style="text-align: right;">Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for device in devices %}
+            <tr {% if device.lowbattery %}style="background: rgba(248, 81, 73, 0.05); border-left: 4px solid var(--danger);"{% endif %}>
+                <td>
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                        {% if device.is_online %}
+                        <div title="Online (Seen recently)" style="width: 8px; height: 8px; background: var(--success); border-radius: 50%; box-shadow: 0 0 8px var(--success); animation: pulse 2s infinite;"></div>
+                        {% else %}
+                        <div title="Offline" style="width: 8px; height: 8px; background: var(--border); border-radius: 50%;"></div>
+                        {% endif %}
+                        <span class="mono" style="font-weight: 600;">{{ device.device_id }}</span>
+                        {% if device.lowbattery %}
+                        <span class="badge badge-danger" style="animation: pulseDanger 2s infinite; font-size: 0.7rem;">CRITICAL</span>
+                        {% endif %}
+                    </div>
+                </td>
+                <td class="text-muted">{{ device.received_at|date:"Y-m-d H:i" }}</td>
+                <td>
+                    <span class="badge badge-primary">
+                        {{ device.soh|default:"0" }}%
+                    </span>
+                </td>
+                <td>
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <div style="width: 40px; height: 8px; background: #222; border-radius: 4px; overflow: hidden;">
+                            <div style="width: {{ device.soc|default:0 }}%; height: 100%; background: {% if device.soc > 20 %}var(--success){% else %}var(--danger){% endif %};"></div>
+                        </div>
+                        <span class="mono">{{ device.soc|default:0 }}%</span>
+                    </div>
+                </td>
+                <td class="mono text-muted">{{ device.vbat_v|default:"0.00" }} V</td>
+                <td class="mono text-muted">{{ device.btmp_c|default:"0.0" }} °C</td>
+                <td style="text-align: right;">
+                    <a href="{% url 'device_detail' device.device_id %}" class="nav-link" style="display: inline-flex; width: auto; font-size: 0.875rem;">Manage Unit →</a>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" class="text-muted" style="text-align: center; padding: 3rem;">No devices found.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

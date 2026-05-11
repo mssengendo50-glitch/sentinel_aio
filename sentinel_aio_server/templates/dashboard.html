@@ -1,0 +1,164 @@
+{% extends 'base.html' %}
+
+{% block title %}Dashboard | Sentinel AIO{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in" style="display: flex; justify-content: space-between; align-items: flex-end;">
+    <div>
+        <h1 class="page-title">Overview</h1>
+        <p class="page-subtitle">Real-time status and recent activity from all connected devices.</p>
+    </div>
+</div>
+
+<div class="dashboard-grid animate-in" style="animation-delay: 0.1s;">
+    <div class="card">
+        <div class="card-title">Connected Devices</div>
+        <div class="stat-value">{{ device_count }}</div>
+    </div>
+    <div class="card">
+        <div class="card-title">Total Diagnostics</div>
+        <div class="stat-value">{{ diagnostic_count }}</div>
+    </div>
+    <div class="card">
+        <div class="card-title">Raw Frames</div>
+        <div class="stat-value">{{ raw_frame_count }}</div>
+    </div>
+    <div class="card">
+        <div class="card-title">Images Captured</div>
+        <div class="stat-value">{{ image_count }}</div>
+    </div>
+</div>
+
+<div class="dashboard-grid animate-in" style="grid-template-columns: 2fr 1fr; animation-delay: 0.2s;">
+    <div class="card">
+        <div class="card-title">Recent Diagnostics</div>
+        <div class="table-container" style="border: none; margin-bottom: 0;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Device ID</th>
+                        <th>Server Reception</th>
+                        <th>Battery</th>
+                        <th>SOH</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for diag in recent_diagnostics %}
+                    <tr>
+                        <td class="mono">{{ diag.device_id }}</td>
+                        <td class="text-muted">{{ diag.received_at|date:"H:i:s" }}</td>
+                        <td>
+                            <span class="badge {% if diag.soc > 20 %}badge-success{% else %}badge-danger{% endif %}">
+                                {{ diag.soc }}%
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge badge-primary">{{ diag.soh|default:"-" }}%</span>
+                        </td>
+                        <td>
+                            <a href="{% url 'diagnostic_detail' diag.id %}" class="nav-link" style="padding: 0.25rem; font-size: 0.75rem;">View</a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-muted">No telemetry received yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Latest Images</div>
+        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.75rem;">
+            {% for img in recent_images %}
+            <div style="aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid var(--border);">
+                <a href="{% url 'image_gallery' %}">
+                    <img src="{{ img.image_file.url }}" alt="Snapshot" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8; transition: opacity 0.2s;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
+                </a>
+            </div>
+            {% empty %}
+            <p class="text-muted" style="grid-column: span 2; font-size: 0.875rem;">No images yet.</p>
+            {% endfor %}
+        </div>
+        <div style="margin-top: 1.5rem;">
+            <a href="{% url 'image_gallery' %}" class="nav-link" style="justify-content: center; font-size: 0.875rem;">View Gallery →</a>
+        </div>
+    </div>
+</div>
+
+<div class="card animate-in" style="margin-top: 2rem; margin-bottom: 2rem; animation-delay: 0.3s; height: 350px;">
+    <div class="card-title">Telemetry Intake (Last 7 Days)</div>
+    <div style="height: 100%; width: 100%;">
+        <canvas id="activityChart"></canvas>
+    </div>
+</div>
+
+{% block extra_js %}
+<script>
+    // Automatically refresh the page every 60 seconds
+    setTimeout(() => location.reload(), 60000);
+
+    const activityLabels = {{ activity_labels|safe }};
+    const activityData = {{ activity_data|safe }};
+    
+    if (activityLabels.length > 0) {
+        const ctx = document.getElementById('activityChart').getContext('2d');
+        const gradient = ctx.createLinearGradient(0, 0, 0, 350);
+        gradient.addColorStop(0, 'rgba(88, 166, 255, 0.5)');
+        gradient.addColorStop(1, 'rgba(88, 166, 255, 0.0)');
+
+        let chartInstance;
+        function initChart() {
+            const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+            const gridColor = isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)';
+            const tickColor = isLight ? '#656d76' : '#8b949e';
+
+            if(chartInstance) chartInstance.destroy();
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: activityLabels,
+                    datasets: [{
+                        label: 'Telemetry Packets Received',
+                        data: activityData,
+                        borderColor: '#58a6ff',
+                        backgroundColor: gradient,
+                        borderWidth: 2,
+                        tension: 0.4,
+                        fill: true,
+                        pointBackgroundColor: '#58a6ff',
+                        pointBorderColor: '#fff',
+                        pointBorderWidth: 2,
+                        pointRadius: 4,
+                        pointHoverRadius: 6,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: gridColor },
+                            ticks: { color: tickColor, precision: 0 }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: tickColor }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+        }
+        
+        initChart();
+        window.addEventListener('themeChanged', initChart);
+    }
+</script>
+{% endblock %}
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+
+{% block title %}Raw Frames | Sentinel AIO{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in">
+    <h1 class="page-title">Raw Frame Uploads</h1>
+    <p class="page-subtitle">Historical archive of all unstructured data uploads. Total: {{ total_count }}</p>
+</div>
+
+<div class="card animate-in" style="padding: 0; overflow: hidden; animation-delay: 0.1s;">
+    <div class="table-container" style="border: none; margin-bottom: 0;">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Device ID</th>
+                    <th>Uploaded At</th>
+                    <th>File Size</th>
+                    <th>Linked Diag</th>
+                    <th style="text-align: right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for upload in page_obj %}
+                <tr onclick="window.location='{% url 'upload_detail' upload.id %}'" style="cursor: pointer;">
+                    <td class="mono" style="font-weight: 600; color: var(--primary);">#{{ upload.id }}</td>
+                    <td class="mono">{{ upload.device_id }}</td>
+                    <td class="text-muted">{{ upload.uploaded_at|date:"Y-m-d H:i:s" }}</td>
+                    <td class="mono">{{ upload.raw_file.size|filesizeformat }}</td>
+                    <td>
+                        {% if upload.linked_diagnostic %}
+                            <a href="{% url 'diagnostic_detail' upload.linked_diagnostic.id %}" class="badge badge-primary" onclick="event.stopPropagation()">#{{ upload.linked_diagnostic.id }}</a>
+                        {% else %}
+                            <span class="text-muted" style="font-size: 0.75rem;">Orphan</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: right;" class="actions">
+                        <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+                            <a href="{% url 'download_upload' upload.id %}" class="badge badge-success" style="text-decoration: none;" onclick="event.stopPropagation()">Download</a>
+                            <a href="{% url 'delete_upload' upload.id %}" class="badge badge-danger" style="text-decoration: none;" 
+                               onclick="event.stopPropagation(); return confirm('Permanently delete this upload?');">Delete</a>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" style="text-align: center; padding: 4rem;" class="text-muted">
+                        No raw frame uploads found in the system.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if page_obj.has_other_pages %}
+<div style="display: flex; gap: 0.5rem; justify-content: center; margin-top: 3rem;" class="animate-in">
+    {% if page_obj.has_previous %}
+    <a href="?page=1" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">First</a>
+    <a href="?page={{ page_obj.previous_page_number }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">&larr; Prev</a>
+    {% endif %}
+    
+    <span class="nav-link" style="width: auto; padding: 0.5rem 1rem; background: var(--bg-card); cursor: default; border: 1px solid var(--primary); color: var(--text-main);">
+        Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+    </span>
+
+    {% if page_obj.has_next %}
+    <a href="?page={{ page_obj.next_page_number }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Next &rarr;</a>
+    <a href="?page={{ page_obj.paginator.num_pages }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Last</a>
+    {% endif %}
+</div>
+{% endif %}
+
+{% endblock %}
