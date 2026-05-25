@@ -305,15 +305,16 @@ class DiagnosticUploadView(APIView):
                 ctmp=mspm0.get("ctmp"),
                 btmp=mspm0.get("btmp"),
                 state=mspm0.get("state"),
-                wake=mspm0.get("wake"),
+                wake=mspm0.get("wake") or mspm0.get("trigger"),
                 adapter=bool(mspm0.get("adapter", False)),
                 safety=mspm0.get("safety"),
                 battstat=mspm0.get("battstat"),
                 chgflags=mspm0.get("chgflags"),
                 faultflags=mspm0.get("faultflags"),
                 chgstat=mspm0.get("chgstat"),
-                # MSPM0 Config Snapshot
+                # MSPM0 Config Snapshot & Wake Mode
                 cfg_wake_interval=mspm0.get("wake_interval"),
+                cfg_wake_mode=mspm0.get("wake_mode"),
                 cfg_vreg=mspm0.get("vreg"),
                 cfg_ichg=mspm0.get("cfg_ichg"),
                 cfg_iindpm=mspm0.get("iindpm"),
@@ -321,6 +322,12 @@ class DiagnosticUploadView(APIView):
                 cfg_vsysmin=mspm0.get("vsysmin"),
                 cfg_iprechg=mspm0.get("iprechg"),
                 cfg_iterm=mspm0.get("iterm"),
+                # Wake trigger & Sensors
+                wake_trigger=mspm0.get("trigger") or mspm0.get("wake"),
+                lux=mspm0.get("lux"),
+                accel_x=mspm0.get("accel_x"),
+                accel_y=mspm0.get("accel_y"),
+                accel_z=mspm0.get("accel_z"),
                 # STM Connectivity
                 lte_stat=stm.get("lte_stat"),
                 lte_sig=csq_to_dbm(stm.get("lte_sig")),

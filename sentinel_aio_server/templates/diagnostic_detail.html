@@ -123,6 +123,56 @@
             </div>
         </div>
     </div>
+
+    <!-- Wake & Configuration Card -->
+    <div class="card">
+        <div class="card-title">Wake & Configuration</div>
+        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span>Wake Trigger:</span>
+                <span class="badge {% if diag.wake_trigger == 'pir' %}badge-danger{% elif diag.wake_trigger == 'setup' %}badge-warning{% else %}badge-success{% endif %}">
+                    {{ diag.wake_trigger|upper|default:"NORMAL" }}
+                </span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>Wake Mode:</span>
+                <span class="mono">{{ diag.cfg_wake_mode|default:"-" }}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>Wake Interval:</span>
+                <span class="mono">{{ diag.cfg_wake_interval|default:"-" }} mins</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>State:</span>
+                <span class="mono">{{ diag.state|default:"-" }}</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sensor Readings Card -->
+    <div class="card">
+        <div class="card-title">Sensors</div>
+        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span>Ambient Light:</span>
+                <span class="mono" style="font-weight: 600; color: var(--warning);">
+                    {{ diag.lux|default:"-" }} Lux
+                </span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>Accel X:</span>
+                <span class="mono">{{ diag.accel_x|default:"-" }} mg</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>Accel Y:</span>
+                <span class="mono">{{ diag.accel_y|default:"-" }} mg</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+                <span>Accel Z:</span>
+                <span class="mono">{{ diag.accel_z|default:"-" }} mg</span>
+            </div>
+        </div>
+    </div>
 </div>
 
 

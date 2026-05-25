@@ -57,6 +57,7 @@ class DeviceDiagnostic(models.Model):
 
     # Unit Configuration (MSPM0 Snapshot)
     cfg_wake_interval = models.IntegerField(null=True, blank=True)
+    cfg_wake_mode = models.IntegerField(null=True, blank=True)
     cfg_vreg = models.IntegerField(null=True, blank=True)
     cfg_ichg = models.IntegerField(null=True, blank=True)
     cfg_iindpm = models.IntegerField(null=True, blank=True)
@@ -64,6 +65,15 @@ class DeviceDiagnostic(models.Model):
     cfg_vsysmin = models.IntegerField(null=True, blank=True)
     cfg_iprechg = models.IntegerField(null=True, blank=True)
     cfg_iterm = models.IntegerField(null=True, blank=True)
+
+    # Wake & Trigger details
+    wake_trigger = models.CharField(max_length=50, null=True, blank=True)
+
+    # Sensors
+    lux = models.IntegerField(null=True, blank=True)
+    accel_x = models.IntegerField(null=True, blank=True)
+    accel_y = models.IntegerField(null=True, blank=True)
+    accel_z = models.IntegerField(null=True, blank=True)
 
     # Flags (hex strings)
     safety = models.CharField(max_length=20, null=True, blank=True)
