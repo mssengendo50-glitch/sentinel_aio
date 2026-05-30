@@ -499,6 +499,135 @@ class DeviceImageUploadView(APIView):
 # Internal Linking Logic
 # -------------------------------------------------
 
+def draw_boxes_on_device_image(device_image, diagnostic):
+    """
+    Draws bounding boxes from the diagnostic onto the device image.
+    Tries OpenCV (to match 'ai helpers' exactly) and falls back to Pillow.
+    """
+    if device_image.boxes_drawn:
+        return False
+    if not device_image.image_file or not diagnostic.raw_payload:
+        return False
+        
+    try:
+        boxes = diagnostic.raw_payload.get("STM", {}).get("boundingBoxes", [])
+        if not boxes:
+            return False
+    except Exception:
+        return False
+        
+    image_path = device_image.image_file.path
+    if not os.path.exists(image_path):
+        return False
+
+    # Try OpenCV first (matches user's AI helpers setup)
+    try:
+        import cv2
+        import numpy as np
+        
+        image = cv2.imread(image_path)
+        if image is not None:
+            img_height, img_width = image.shape[:2]
+            box_color  = (0, 255, 0)
+            font       = cv2.FONT_HERSHEY_SIMPLEX
+            font_scale = 0.35
+            thickness  = 1
+            
+            for box in boxes:
+                x_start = int(box["bx"])
+                y_start = int(box["by"])
+                width   = int(box["bw"])
+                height  = int(box["bh"])
+                conf    = box["%conf"]
+                
+                x_end = x_start + width
+                y_end = y_start + height
+                
+                # Clamp to image boundaries
+                x_start = max(0, x_start)
+                y_start = max(0, y_start)
+                x_end   = min(img_width,  x_end)
+                y_end   = min(img_height, y_end)
+                
+                # Draw the bounding box
+                cv2.rectangle(image, (x_start, y_start), (x_end, y_end), box_color, 2)
+                
+                # Confidence label above the box
+                conf_text = f"{conf}%"
+                (text_w, text_h), _ = cv2.getTextSize(conf_text, font, font_scale, thickness)
+                
+                # Small solid green background strip for the text
+                label_x1 = x_start
+                label_y1 = max(0, y_start - text_h - 6)
+                label_x2 = x_start + text_w + 6
+                label_y2 = y_start
+                
+                cv2.rectangle(image, (label_x1, label_y1), (label_x2, label_y2), box_color, -1)
+                cv2.putText(image, conf_text,
+                            (label_x1 + 3, label_y2 - 3),
+                            font, font_scale, (0, 0, 0), thickness)
+            
+            cv2.imwrite(image_path, image)
+            device_image.boxes_drawn = True
+            device_image.save(update_fields=['boxes_drawn'])
+            return True
+    except ImportError:
+        pass
+    except Exception:
+        pass
+        
+    # Fallback to Pillow (extremely robust and works out-of-the-box)
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        
+        img = Image.open(image_path)
+        draw = ImageDraw.Draw(img)
+        img_width, img_height = img.size
+        box_color = (0, 255, 0)
+        
+        font = ImageFont.load_default()
+        
+        for box in boxes:
+            x_start = int(box.get("bx", 0))
+            y_start = int(box.get("by", 0))
+            width   = int(box.get("bw", 0))
+            height  = int(box.get("bh", 0))
+            conf    = box.get("%conf", 0)
+            
+            x_end = x_start + width
+            y_end = y_start + height
+            
+            x_start = max(0, x_start)
+            y_start = max(0, y_start)
+            x_end   = min(img_width, x_end)
+            y_end   = min(img_height, y_end)
+            
+            draw.rectangle([x_start, y_start, x_end, y_end], outline=box_color, width=2)
+            
+            conf_text = f"{conf}%"
+            if hasattr(draw, 'textbbox'):
+                left, top, right, bottom = draw.textbbox((0, 0), conf_text, font=font)
+                text_w = right - left
+                text_h = bottom - top
+            else:
+                text_w, text_h = draw.textsize(conf_text, font=font)
+                
+            label_x1 = x_start
+            label_y1 = max(0, y_start - text_h - 6)
+            label_x2 = x_start + text_w + 6
+            label_y2 = y_start
+            
+            draw.rectangle([label_x1, label_y1, label_x2, label_y2], fill=box_color)
+            draw.text((label_x1 + 3, label_y1 + 3), conf_text, fill=(0, 0, 0), font=font)
+            
+        img.save(image_path)
+        device_image.boxes_drawn = True
+        device_image.save(update_fields=['boxes_drawn'])
+        return True
+    except Exception:
+        return False
+
+
 def link_to_diagnostic(instance):
     """
     Search for a DeviceDiagnostic record from the same device.
@@ -514,6 +643,8 @@ def link_to_diagnostic(instance):
         if diagnostic:
             instance.linked_diagnostic = diagnostic
             instance.save()
+            if isinstance(instance, DeviceImage):
+                draw_boxes_on_device_image(instance, diagnostic)
             return
 
     # 2. Fallback to temporal proximity window
@@ -528,6 +659,8 @@ def link_to_diagnostic(instance):
     if diagnostic:
         instance.linked_diagnostic = diagnostic
         instance.save()
+        if isinstance(instance, DeviceImage):
+            draw_boxes_on_device_image(instance, diagnostic)
 
 
 def perform_retroactive_linking(diagnostic):
@@ -543,11 +676,15 @@ def perform_retroactive_linking(diagnostic):
             linked_diagnostic__isnull=True
         ).update(linked_diagnostic=diagnostic)
 
-        DeviceImage.objects.filter(
+        orphaned_images = DeviceImage.objects.filter(
             device_id=diagnostic.device_id,
             device_timestamp=diagnostic.device_timestamp,
             linked_diagnostic__isnull=True
-        ).update(linked_diagnostic=diagnostic)
+        )
+        for img in orphaned_images:
+            img.linked_diagnostic = diagnostic
+            img.save()
+            draw_boxes_on_device_image(img, diagnostic)
 
     # 2. Fallback to window-based linking for orphans still unlinked
     time_window = timedelta(seconds=60)
@@ -560,11 +697,15 @@ def perform_retroactive_linking(diagnostic):
         uploaded_at__range=(start_time, end_time)
     ).update(linked_diagnostic=diagnostic)
 
-    DeviceImage.objects.filter(
+    orphaned_images_window = DeviceImage.objects.filter(
         device_id=diagnostic.device_id,
         linked_diagnostic__isnull=True,
         uploaded_at__range=(start_time, end_time)
-    ).update(linked_diagnostic=diagnostic)
+    )
+    for img in orphaned_images_window:
+        img.linked_diagnostic = diagnostic
+        img.save()
+        draw_boxes_on_device_image(img, diagnostic)
 
 
 

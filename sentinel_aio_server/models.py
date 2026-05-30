@@ -246,6 +246,7 @@ class DeviceImage(models.Model):
     uploaded_at = models.DateTimeField(auto_now_add=True)
     device_timestamp = models.DateTimeField(null=True, blank=True)
     linked_diagnostic = models.ForeignKey(DeviceDiagnostic, on_delete=models.SET_NULL, null=True, blank=True, related_name='images')
+    boxes_drawn = models.BooleanField(default=False)
 
     def __str__(self):
         return f"Image from {self.device_id} at {self.uploaded_at.isoformat()}"
