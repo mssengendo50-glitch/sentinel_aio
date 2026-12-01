@@ -64,6 +64,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'sentinel_aio_server.context_processors.sentinel_globals',
             ],
         },
     },
@@ -135,3 +136,17 @@ REST_FRAMEWORK = {
         'rest_framework.parsers.MultiPartParser', # Handles file uploads
     ),
 }
+
+# ---------------------------------------------------------------------------
+# Storage budget (PythonAnywhere free plan = 512 MB for EVERYTHING:
+# code + virtualenv + database + media). Images/raw frames are capped so the
+# database always has room and diagnostics keep arriving when images fill up.
+# Override with environment variables in the WSGI file if needed.
+# ---------------------------------------------------------------------------
+ACCOUNT_QUOTA_MB = int(os.environ.get('SENTINEL_ACCOUNT_QUOTA_MB', 512))
+MEDIA_STORAGE_LIMIT_MB = int(os.environ.get('SENTINEL_MEDIA_LIMIT_MB', 250))
+# 'reject'       -> new images get HTTP 507 when the budget is full (nothing is deleted)
+# 'prune_oldest' -> oldest images are deleted automatically to make room
+MEDIA_OVERFLOW_POLICY = os.environ.get('SENTINEL_MEDIA_OVERFLOW_POLICY', 'reject')
+
+LOGIN_URL = 'admin:login'

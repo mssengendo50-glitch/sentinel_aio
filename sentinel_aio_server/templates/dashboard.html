@@ -29,6 +29,38 @@
     </div>
 </div>
 
+<div class="dashboard-grid animate-in" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); animation-delay: 0.15s;">
+    <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="card-title">Recent issues</div>
+            <a href="{% url 'server_logs' %}?level=problems" class="small" style="color: var(--primary);">All logs &rarr;</a>
+        </div>
+        <p class="small text-muted" style="margin: -0.5rem 0 0.75rem;">{{ issues_24h }} warning/error event{{ issues_24h|pluralize }} and {{ failed_uploads_24h }} failed upload{{ failed_uploads_24h|pluralize }} in the last 24 h</p>
+        {% for e in recent_issues %}
+        <div style="display: flex; gap: 0.6rem; align-items: baseline; padding: 0.4rem 0; border-bottom: 1px dashed var(--border); font-size: 0.85rem;">
+            <span class="badge {% if e.level == 'ERROR' %}badge-danger{% else %}badge-warning{% endif %}">{{ e.level|slice:":4" }}</span>
+            <span class="mono small text-muted" style="white-space: nowrap;">{{ e.timestamp|date:"m-d H:i" }}</span>
+            <span style="flex: 1;">{% if e.device_id %}<a class="mono small" style="color: var(--primary);" href="{% url 'device_detail' e.device_id %}">{{ e.device_id|slice:"-8:" }}</a> {% endif %}{{ e.message }}{% if e.details.count %} <span class="text-muted">×{{ e.details.count }}</span>{% endif %}</span>
+        </div>
+        {% empty %}
+        <p class="text-muted small">No warnings or errors recorded. 🎉</p>
+        {% endfor %}
+    </div>
+    <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="card-title">Storage</div>
+            <a href="{% url 'data_management' %}" class="small" style="color: var(--primary);">Manage &rarr;</a>
+        </div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 0.4rem; font-size: 0.875rem;">
+            <span>Images &amp; frames</span><span class="mono">{{ storage.media_used|filesizeformat }} / {{ storage.media_limit|filesizeformat }}</span>
+        </div>
+        <div class="meter {% if storage.media_pct >= 95 %}bad{% elif storage.media_pct >= 80 %}warn{% endif %}"><div style="width: {{ storage.media_pct }}%;"></div></div>
+        <div class="kv" style="margin-top: 0.75rem;"><span class="k">Database (diagnostics + logs)</span><span class="v">{{ storage.db_bytes|filesizeformat }}</span></div>
+        <div class="kv"><span class="k">When the image budget is full</span><span class="v">{% if storage.policy == 'prune_oldest' %}delete oldest{% else %}reject new images{% endif %}</span></div>
+        <div class="kv {% if storage.retransmitted_images %}st-warn{% endif %}"><span class="k">Retransmitted images</span><span class="v">{{ storage.retransmitted_images }}</span></div>
+    </div>
+</div>
+
 <div class="dashboard-grid animate-in" style="grid-template-columns: 2fr 1fr; animation-delay: 0.2s;">
     <div class="card">
         <div class="card-title">Recent Diagnostics</div>
@@ -88,11 +120,13 @@
 </div>
 
 <div class="card animate-in" style="margin-top: 2rem; margin-bottom: 2rem; animation-delay: 0.3s; height: 350px;">
-    <div class="card-title">Telemetry Intake (Last 7 Days)</div>
-    <div style="height: 100%; width: 100%;">
+    <div class="card-title">Telemetry &amp; Image Intake (Last 7 Days)</div>
+    <div style="height: calc(100% - 2rem); width: 100%;">
         <canvas id="activityChart"></canvas>
     </div>
 </div>
+
+{% endblock %}
 
 {% block extra_js %}
 <script>
@@ -104,15 +138,16 @@
     
     if (activityLabels.length > 0) {
         const ctx = document.getElementById('activityChart').getContext('2d');
+        const activityImages = {{ activity_images|safe }};
         const gradient = ctx.createLinearGradient(0, 0, 0, 350);
-        gradient.addColorStop(0, 'rgba(88, 166, 255, 0.5)');
+        gradient.addColorStop(0, 'rgba(88, 166, 255, 0.45)');
         gradient.addColorStop(1, 'rgba(88, 166, 255, 0.0)');
 
         let chartInstance;
         function initChart() {
-            const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-            const gridColor = isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)';
-            const tickColor = isLight ? '#656d76' : '#8b949e';
+            const tc = themeColors();
+            const gridColor = tc.grid;
+            const tickColor = tc.muted;
 
             if(chartInstance) chartInstance.destroy();
 
@@ -133,6 +168,15 @@
                         pointBorderWidth: 2,
                         pointRadius: 4,
                         pointHoverRadius: 6,
+                    }, {
+                        label: 'Images Received',
+                        data: activityImages,
+                        borderColor: '#3fb950',
+                        backgroundColor: 'transparent',
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        tension: 0.4,
+                        pointRadius: 3,
                     }]
                 },
                 options: {
@@ -150,7 +194,7 @@
                         }
                     },
                     plugins: {
-                        legend: { display: false }
+                        legend: { display: true, labels: { color: tickColor } }
                     }
                 }
             });
@@ -160,5 +204,4 @@
         window.addEventListener('themeChanged', initChart);
     }
 </script>
-{% endblock %}
 {% endblock %}

@@ -1,0 +1,136 @@
+{% extends 'base.html' %}
+
+{% block title %}Storage & Data | Sentinel AIO{% endblock %}
+
+{% block extra_css %}
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1.5rem; margin-bottom: 1.5rem; }
+.two-col .card:hover { transform: none; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.form-grid label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 600; }
+.note { font-size: 0.8rem; color: var(--text-muted); line-height: 1.5; }
+.preview { border: 1px solid var(--warning); background: var(--badge-warning-bg); border-radius: 10px; padding: 1rem; margin-top: 1rem; }
+{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in">
+    <h1 class="page-title">Storage &amp; Data</h1>
+    <p class="page-subtitle">Disk usage, bulk downloads, and clearing old data.</p>
+</div>
+
+<!-- Usage -->
+<div class="two-col animate-in">
+    <div class="card">
+        <div class="card-title">Media budget (images + raw frames)</div>
+        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.5rem;">
+            <span class="stat-value" style="font-size: 1.6rem;">{{ storage.media_used|filesizeformat }}</span>
+            <span class="text-muted">of {{ storage.media_limit|filesizeformat }} ({{ storage.media_pct }}%)</span>
+        </div>
+        <div class="meter {% if storage.media_pct >= 95 %}bad{% elif storage.media_pct >= 80 %}warn{% endif %}"><div style="width: {{ storage.media_pct }}%;"></div></div>
+        <p class="note" style="margin-top: 0.75rem;">
+            Images have their own budget so they can never fill the disk.
+            When it is full, new images are
+            {% if storage.policy == 'prune_oldest' %}<strong>stored after deleting the oldest images</strong>{% else %}<strong>rejected (HTTP 507)</strong> until you free space{% endif %},
+            and <strong>diagnostics keep arriving</strong>. Images that arrive later are linked to their diagnostic automatically.
+            Change it with <span class="mono">SENTINEL_MEDIA_LIMIT_MB</span> / <span class="mono">SENTINEL_MEDIA_OVERFLOW_POLICY</span>.
+        </p>
+    </div>
+    <div class="card">
+        <div class="card-title">Breakdown</div>
+        <div class="kv"><span class="k">Images</span><span class="v">{{ storage.images_bytes|filesizeformat }} &middot; {{ storage.images_records }} records</span></div>
+        <div class="kv"><span class="k">Raw frames</span><span class="v">{{ storage.raw_bytes|filesizeformat }} &middot; {{ storage.raw_records }} records</span></div>
+        <div class="kv"><span class="k">Other media files</span><span class="v">{{ storage.other_media_bytes|filesizeformat }}</span></div>
+        <div class="kv"><span class="k">Database (diagnostics, logs)</span><span class="v">{{ storage.db_bytes|filesizeformat }}</span></div>
+        <div class="kv"><span class="k">Diagnostics</span><span class="v">{{ storage.diag_records }} records</span></div>
+        <div class="kv"><span class="k">Upload log / server events</span><span class="v">{{ storage.uploadlog_records }} / {{ storage.event_records }}</span></div>
+        <div class="kv {% if storage.retransmitted_images %}st-warn{% endif %}"><span class="k">Retransmitted images</span><span class="v"><a href="{% url 'image_gallery' %}?dup=retx" style="color: inherit;">{{ storage.retransmitted_images }}</a></span></div>
+        <div class="kv {% if storage.duplicate_images %}st-warn{% endif %}"><span class="k">Duplicate-name images</span><span class="v"><a href="{% url 'image_gallery' %}?dup=name" style="color: inherit;">{{ storage.duplicate_images }}</a></span></div>
+        <p class="note" style="margin-top: 0.5rem;">App data total: <strong>{{ storage.app_total|filesizeformat }}</strong>. The PythonAnywhere quota ({{ storage.quota_bytes|filesizeformat }}) also covers code and the virtualenv; check the real total on the PythonAnywhere dashboard.</p>
+    </div>
+</div>
+
+<!-- Exports -->
+<div class="card animate-in" style="margin-bottom: 1.5rem;">
+    <div class="card-title">Download</div>
+    <form method="GET" id="exportForm">
+        <div class="form-grid">
+            <label>Device
+                <select name="device" class="input">
+                    <option value="">All devices</option>
+                    {% for d in devices %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>From <input class="input" type="date" name="from"></label>
+            <label>To <input class="input" type="date" name="to"></label>
+        </div>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button class="btn btn-primary" type="submit" formaction="{% url 'export_diagnostics_zip' %}">Diagnostics ZIP (CSV + JSON)</button>
+            <button class="btn" type="submit" formaction="{% url 'export_diagnostics_csv' %}">Diagnostics CSV only</button>
+            <button class="btn btn-primary" type="submit" formaction="{% url 'export_images_zip' %}">Images ZIP</button>
+            <button class="btn" type="submit" formaction="{% url 'server_logs_download' %}" onclick="addTab('events')">Server events CSV</button>
+            <button class="btn" type="submit" formaction="{% url 'server_logs_download' %}" onclick="addTab('uploads')">Upload log CSV</button>
+        </div>
+        <p class="note" style="margin-top: 0.75rem;">Leave the dates empty to download everything. Dates are server receive dates (UTC), both inclusive. Passwords in the payload are masked in every export.</p>
+    </form>
+</div>
+
+<!-- Clear -->
+<div class="card animate-in" style="border-color: var(--danger);">
+    <div class="card-title" style="color: var(--danger);">Clear data</div>
+    {% if not can_clear %}
+    <p class="note">Deleting data needs a staff login. <a href="{% url 'admin:login' %}?next={{ request.path }}" style="color: var(--primary);">Log in via System Admin</a> (create one on PythonAnywhere with <span class="mono">python manage.py createsuperuser</span>).</p>
+    {% endif %}
+    <form method="POST">
+        {% csrf_token %}
+        <div class="form-grid">
+            <label>What
+                <select name="target" class="input" {% if not can_clear %}disabled{% endif %}>
+                    {% for v, l in targets %}<option value="{{ v }}" {% if v == form.target %}selected{% endif %}>{{ l }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>Device
+                <select name="device" class="input" {% if not can_clear %}disabled{% endif %}>
+                    <option value="">All devices</option>
+                    {% for d in devices %}<option value="{{ d }}" {% if d == form.device %}selected{% endif %}>{{ d }}</option>{% endfor %}
+                </select>
+            </label>
+            <label>From <input class="input" type="date" name="from" value="{{ form.from }}" {% if not can_clear %}disabled{% endif %}></label>
+            <label>To <input class="input" type="date" name="to" value="{{ form.to }}" {% if not can_clear %}disabled{% endif %}></label>
+        </div>
+        <label class="note" style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem;">
+            <input type="checkbox" name="with_media" value="1" {% if form.with_media %}checked{% endif %} {% if not can_clear %}disabled{% endif %}>
+            When clearing diagnostics, also delete their linked images and raw frames
+        </label>
+        <button class="btn" type="submit" name="action" value="preview" {% if not can_clear %}disabled{% endif %}>Preview what would be deleted</button>
+
+        {% if preview %}
+        <div class="preview">
+            <strong>{{ preview.count }} {{ preview.label|lower }}</strong> match{% if preview.count == 1 %}es{% endif %} this selection
+            {% if preview.bytes %}({{ preview.bytes|filesizeformat }}){% endif %}{% if preview.media %}, plus {{ preview.media }} linked image{{ preview.media|pluralize }}{% endif %}.
+            {% if preview.count %}
+            <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; flex-wrap: wrap;">
+                <input type="hidden" name="expected" value="{{ preview.count }}">
+                <input class="input" name="confirm" placeholder="Type DELETE" autocomplete="off" style="width: 10rem;">
+                <button class="btn btn-danger" type="submit" name="action" value="delete">Delete permanently</button>
+                <span class="note">This cannot be undone. Download first if you might need it.</span>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    function addTab(tab) {
+        const f = document.getElementById('exportForm');
+        let el = f.querySelector('input[name="tab"]');
+        if (!el) { el = document.createElement('input'); el.type = 'hidden'; el.name = 'tab'; f.appendChild(el); }
+        el.value = tab;
+    }
+    // don't leak the tab param into the other export buttons
+    document.querySelectorAll('#exportForm button:not([onclick])').forEach(b => b.addEventListener('click', () => {
+        const el = document.querySelector('#exportForm input[name="tab"]'); if (el) el.remove();
+    }));
+</script>
+{% endblock %}

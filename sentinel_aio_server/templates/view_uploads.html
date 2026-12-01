@@ -5,8 +5,22 @@
 {% block content %}
 <div class="page-header animate-in">
     <h1 class="page-title">Raw Frame Uploads</h1>
-    <p class="page-subtitle">Historical archive of all unstructured data uploads. Total: {{ total_count }}</p>
+    <p class="page-subtitle">Historical archive of all unstructured data uploads. Matching: {{ total_count }}</p>
 </div>
+
+<form method="GET" class="filter-bar animate-in">
+    <label>Device
+        <select name="device" class="input">
+            <option value="">All devices</option>
+            {% for d in devices %}<option value="{{ d }}" {% if d == filters.device %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>From <input class="input" type="date" name="from" value="{{ filters.from }}"></label>
+    <label>To <input class="input" type="date" name="to" value="{{ filters.to }}"></label>
+    <input type="hidden" name="per_page" value="{{ per_page }}">
+    <button type="submit" class="btn btn-primary">Apply</button>
+    {% if request.GET %}<a href="?" class="btn">Clear</a>{% endif %}
+</form>
 
 <div class="card animate-in" style="padding: 0; overflow: hidden; animation-delay: 0.1s;">
     <div class="table-container" style="border: none; margin-bottom: 0;">
@@ -55,22 +69,6 @@
     </div>
 </div>
 
-{% if page_obj.has_other_pages %}
-<div style="display: flex; gap: 0.5rem; justify-content: center; margin-top: 3rem;" class="animate-in">
-    {% if page_obj.has_previous %}
-    <a href="?page=1" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">First</a>
-    <a href="?page={{ page_obj.previous_page_number }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">&larr; Prev</a>
-    {% endif %}
-    
-    <span class="nav-link" style="width: auto; padding: 0.5rem 1rem; background: var(--bg-card); cursor: default; border: 1px solid var(--primary); color: var(--text-main);">
-        Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
-    </span>
-
-    {% if page_obj.has_next %}
-    <a href="?page={{ page_obj.next_page_number }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Next &rarr;</a>
-    <a href="?page={{ page_obj.paginator.num_pages }}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Last</a>
-    {% endif %}
-</div>
-{% endif %}
+{% include '_pagination.html' %}
 
 {% endblock %}

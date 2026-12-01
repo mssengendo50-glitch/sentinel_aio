@@ -1,0 +1,123 @@
+{% extends 'base.html' %}
+
+{% block title %}Server Logs | Sentinel AIO{% endblock %}
+
+{% block extra_css %}
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+.tabs a { padding: 0.6rem 1rem; text-decoration: none; color: var(--text-muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
+.stat-row { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.stat-chip { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 1rem; box-shadow: var(--shadow); text-decoration: none; color: var(--text-main); }
+.stat-chip b { font-size: 1.2rem; margin-right: 0.35rem; }
+td.msg { max-width: 640px; }
+{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in" style="display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap;">
+    <div>
+        <h1 class="page-title">Server Logs</h1>
+        <p class="page-subtitle">Problems the server noticed, and every upload attempt from the devices.</p>
+    </div>
+    <a class="btn btn-primary" href="{% url 'server_logs_download' %}?{{ request.GET.urlencode }}{% if not request.GET.tab %}&tab={{ tab }}{% endif %}">Download CSV ({{ page_obj.paginator.count }} rows)</a>
+</div>
+
+<div class="stat-row animate-in">
+    <a class="stat-chip" href="?tab=events&level=ERROR&from={% now 'Y-m-d' %}"><b class="text-danger">{{ errors_24h }}</b>errors (24 h)</a>
+    <a class="stat-chip" href="?tab=events&level=WARNING&from={% now 'Y-m-d' %}"><b class="text-warning">{{ warnings_24h }}</b>warnings (24 h)</a>
+    <a class="stat-chip" href="?tab=uploads&result=fail"><b class="text-danger">{{ failed_uploads_24h }}</b>failed uploads (24 h)</a>
+</div>
+
+<div class="tabs">
+    <a href="?tab=events" class="{% if tab == 'events' %}active{% endif %}">Events &amp; issues</a>
+    <a href="?tab=uploads" class="{% if tab == 'uploads' %}active{% endif %}">Upload log</a>
+</div>
+
+<form method="GET" class="filter-bar">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <label>Device
+        <select name="device" class="input">
+            <option value="">All devices</option>
+            {% for d in devices %}<option value="{{ d }}" {% if d == filters.device %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>From <input class="input" type="date" name="from" value="{{ filters.from }}"></label>
+    <label>To <input class="input" type="date" name="to" value="{{ filters.to }}"></label>
+    {% if tab == 'events' %}
+    <label>Level
+        <select name="level" class="input">
+            <option value="">All</option>
+            <option value="problems" {% if filters.level == 'problems' %}selected{% endif %}>Warnings + errors</option>
+            {% for v, l in levels %}<option value="{{ v }}" {% if v == filters.level %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Category
+        <select name="category" class="input">
+            <option value="">All</option>
+            {% for v, l in categories %}<option value="{{ v }}" {% if v == filters.category %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+    </label>
+    {% else %}
+    <label>Type
+        <select name="type" class="input">
+            <option value="">All</option>
+            {% for v, l in upload_types %}<option value="{{ v }}" {% if v == filters.type %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Result
+        <select name="result" class="input">
+            <option value="">All</option>
+            <option value="ok" {% if filters.result == 'ok' %}selected{% endif %}>Success</option>
+            <option value="fail" {% if filters.result == 'fail' %}selected{% endif %}>Failed</option>
+        </select>
+    </label>
+    {% endif %}
+    <input type="hidden" name="per_page" value="{{ per_page }}">
+    <button class="btn btn-primary" type="submit">Apply</button>
+    <a class="btn" href="?tab={{ tab }}">Clear</a>
+</form>
+
+<div class="table-container">
+    <table>
+        {% if tab == 'events' %}
+        <thead><tr><th>Time (UTC)</th><th>Level</th><th>Category</th><th>Device</th><th>Message</th><th>Repeats</th><th>Links</th></tr></thead>
+        <tbody>
+        {% for e in page_obj %}
+        <tr>
+            <td class="mono small text-muted" style="white-space: nowrap;">{{ e.timestamp|date:"Y-m-d H:i:s" }}</td>
+            <td><span class="badge {% if e.level == 'ERROR' %}badge-danger{% elif e.level == 'WARNING' %}badge-warning{% else %}badge-primary{% endif %}">{{ e.level }}</span></td>
+            <td><span class="badge badge-muted">{{ e.get_category_display }}</span></td>
+            <td class="mono small">{% if e.device_id %}<a href="{% url 'device_detail' e.device_id %}" style="color: var(--primary);">{{ e.device_id }}</a>{% else %}<span class="text-muted">server</span>{% endif %}</td>
+            <td class="msg">{{ e.message }}</td>
+            <td class="mono">{% if e.details.count %}×{{ e.details.count }}<div class="small text-muted">last {{ e.details.last_seen|slice:"5:10" }} {{ e.details.last_seen|slice:"11:16" }}</div>{% else %}1{% endif %}</td>
+            <td style="white-space: nowrap;">
+                {% if e.diagnostic_id %}<a class="badge badge-primary" href="{% url 'diagnostic_detail' e.diagnostic_id %}">Diag #{{ e.diagnostic_id }}</a>{% endif %}
+                {% if e.image_id %}<a class="badge badge-primary" href="{% url 'image_gallery' %}?device={{ e.device_id|urlencode }}">Img #{{ e.image_id }}</a>{% endif %}
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted" style="text-align: center; padding: 3rem;">No events match these filters.</td></tr>
+        {% endfor %}
+        </tbody>
+        {% else %}
+        <thead><tr><th>Time (UTC)</th><th>Type</th><th>Device</th><th>Result</th><th>HTTP</th><th>File</th><th>Message</th></tr></thead>
+        <tbody>
+        {% for r in page_obj %}
+        <tr>
+            <td class="mono small text-muted" style="white-space: nowrap;">{{ r.timestamp|date:"Y-m-d H:i:s" }}</td>
+            <td><span class="badge badge-muted">{{ r.get_upload_type_display }}</span></td>
+            <td class="mono small">{{ r.device_id|default:"—" }}</td>
+            <td>{% if r.success %}<span class="badge badge-success">OK</span>{% else %}<span class="badge badge-danger">FAILED</span>{% endif %}</td>
+            <td class="mono">{{ r.status_code|default:"—" }}</td>
+            <td class="mono small">{{ r.filename|default:"—" }}</td>
+            <td class="msg small">{{ r.error_message|default:"" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted" style="text-align: center; padding: 3rem;">No uploads match these filters.</td></tr>
+        {% endfor %}
+        </tbody>
+        {% endif %}
+    </table>
+</div>
+
+{% include '_pagination.html' %}
+{% endblock %}

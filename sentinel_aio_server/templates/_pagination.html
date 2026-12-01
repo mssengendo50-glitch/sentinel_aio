@@ -1,0 +1,26 @@
+{% if page_obj.paginator.num_pages > 1 or page_obj.paginator.count > 24 %}
+<div class="pager animate-in">
+    {% if page_obj.has_previous %}
+    <a class="btn btn-sm" href="{% querystring page=1 %}">&laquo; First</a>
+    <a class="btn btn-sm" href="{% querystring page=page_obj.previous_page_number %}">&larr; Prev</a>
+    {% endif %}
+
+    <span class="text-muted small">Page <strong style="color: var(--text-main);">{{ page_obj.number }}</strong> of {{ page_obj.paginator.num_pages }} &middot; {{ page_obj.paginator.count }} items</span>
+
+    {% if page_obj.has_next %}
+    <a class="btn btn-sm" href="{% querystring page=page_obj.next_page_number %}">Next &rarr;</a>
+    <a class="btn btn-sm" href="{% querystring page=page_obj.paginator.num_pages %}">Last &raquo;</a>
+    {% endif %}
+
+    <form method="get">
+        {% for key, values in request.GET.lists %}{% if key != 'page' and key != 'per_page' %}{% for v in values %}
+        <input type="hidden" name="{{ key }}" value="{{ v }}">{% endfor %}{% endif %}{% endfor %}
+        <label class="small text-muted" for="jump">Go to</label>
+        <input id="jump" class="input" type="number" name="page" min="1" max="{{ page_obj.paginator.num_pages }}" value="{{ page_obj.number }}" style="width: 5.5rem;">
+        <select class="input" name="per_page" title="Items per page">
+            {% for n in page_sizes %}<option value="{{ n }}" {% if n == per_page %}selected{% endif %}>{{ n }} / page</option>{% endfor %}
+        </select>
+        <button class="btn btn-sm" type="submit">Go</button>
+    </form>
+</div>
+{% endif %}

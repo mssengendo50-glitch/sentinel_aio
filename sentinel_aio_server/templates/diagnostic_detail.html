@@ -2,254 +2,206 @@
 
 {% block title %}Diagnostic #{{ diag.id }} | Sentinel AIO{% endblock %}
 
+{% block extra_css %}
+.diag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.diag-grid .card { padding: 1rem 1.25rem; }
+.diag-grid .card:hover { transform: none; }
+.section-title { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 0.75rem; display: flex; align-items: center; gap: 0.75rem; }
+.section-title .line { flex: 1; height: 1px; background: var(--border); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
+.tile { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0.75rem 1rem; box-shadow: var(--shadow); }
+.tile .t { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600; }
+.tile .v { font-size: 1.25rem; font-weight: 700; margin-top: 0.2rem; font-family: 'JetBrains Mono', monospace; }
+.issue { display: flex; gap: 0.75rem; align-items: center; padding: 0.6rem 0.9rem; border-radius: 8px;
+         background: var(--bg-card); border: 1px solid var(--border); border-left-width: 4px; margin-bottom: 0.5rem; }
+.issue.ERROR, .issue.CRITICAL, .issue.FAULT { border-left-color: var(--danger); }
+.issue.WARNING { border-left-color: var(--warning); }
+.issue.INFO { border-left-color: var(--primary); }
+.mini-table { width: 100%; font-size: 0.8rem; }
+.mini-table th, .mini-table td { padding: 0.35rem 0.5rem; }
+details.raw summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
+.hidden-row { display: none !important; }
+{% endblock %}
+
 {% block content %}
 <div class="page-header animate-in">
-    <a href="{% url 'diagnostic_list' %}" class="nav-link" style="width: auto; margin-bottom: 1rem;">&larr; Back to List</a>
-    <div style="display: flex; justify-content: space-between; align-items: flex-end;">
+    <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap;">
+        <a href="{% url 'diagnostic_list' %}?device={{ diag.device_id|urlencode }}" class="btn btn-sm">&larr; All diagnostics for this device</a>
+        {% if prev_diag %}<a href="{% url 'diagnostic_detail' prev_diag.id %}" class="btn btn-sm" title="Previous record from this device">&lsaquo; Older</a>{% endif %}
+        {% if next_diag %}<a href="{% url 'diagnostic_detail' next_diag.id %}" class="btn btn-sm" title="Next record from this device">Newer &rsaquo;</a>{% endif %}
+    </div>
+    <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap;">
         <div>
-            <h1 class="page-title">Diagnostic Record #{{ diag.id }}</h1>
+            <h1 class="page-title">Diagnostic #{{ diag.id }}</h1>
             <p class="page-subtitle">
-                Device: <span class="mono">{{ diag.device_id }}</span> | 
-                Server Reception: {{ diag.received_at|date:"Y-m-d H:i:s" }} |
-                Device Time: <span class="mono">{{ diag.device_timestamp|date:"Y-m-d H:i:s"|default:"N/A" }}</span>
+                Device <a class="mono" style="color: var(--primary);" href="{% url 'device_detail' diag.device_id %}">{{ diag.device_id }}</a> &middot;
+                Received {{ diag.received_at|date:"Y-m-d H:i:s" }} UTC &middot;
+                Device time <span class="mono">{{ diag.device_timestamp|date:"Y-m-d H:i:s"|default:"N/A" }}</span>
             </p>
         </div>
-        <div style="display: flex; gap: 0.75rem;">
-            <a href="{% url 'download_diagnostic_json' diag.id %}" 
-               class="nav-link" style="width: auto; background: var(--primary); color: #000; border: none; font-size: 0.875rem; font-weight: 600;">
-                Download Debug JSON
-            </a>
-            <a href="{% url 'delete_diagnostic_cascade' diag.id %}" 
-               onclick="return confirm('Are you sure? This will delete the diagnostic and all associated images/files.')"
-               class="nav-link" style="width: auto; background: var(--danger); color: white; border: none; font-size: 0.875rem;">
-                Delete Diagnostic & Media
-            </a>
+        <div style="display: flex; gap: 0.5rem;">
+            <a href="{% url 'download_diagnostic_json' diag.id %}" class="btn btn-primary">Download JSON</a>
+            <a href="{% url 'delete_diagnostic_cascade' diag.id %}"
+               onclick="return confirm('Delete this diagnostic and all associated images/files?')"
+               class="btn btn-danger">Delete record &amp; media</a>
         </div>
     </div>
 </div>
 
-
-
-
-<div class="dashboard-grid animate-in" style="animation-delay: 0.1s;">
-    <!-- Battery Card -->
-    <div class="card">
-        <div class="card-title">Battery State</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between;">
-                <span>SOC:</span>
-                <span class="mono">{{ diag.soc|default:"-" }}%</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>SOH:</span>
-                <span class="mono">{{ diag.soh|default:"-" }}%</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Cycles:</span>
-                <span class="mono">{{ diag.cycles|default:"-" }}</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Power Card -->
-    <div class="card">
-        <div class="card-title">Voltages & Current</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between;">
-                <span>Vbat:</span>
-                <span class="mono">{{ diag.vbat_v|default:"-" }} V</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Vchg:</span>
-                <span class="mono">{{ diag.vchg_v|default:"-" }} V</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Vsys:</span>
-                <span class="mono">{{ diag.vsys_v|default:"-" }} V</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Pavg:</span>
-                <span class="mono">{{ diag.avgpwr|default:"-" }} mW</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Adapter:</span>
-                <span class="badge {% if diag.adapter %}badge-success{% else %}badge-warning{% endif %}">
-                    {% if diag.adapter %}CONNECTED{% else %}DISCONNECTED{% endif %}
-                </span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Temperature Card -->
-    <div class="card">
-        <div class="card-title">Temperatures</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between;">
-                <span>Battery (btmp):</span>
-                <span class="mono">{{ diag.btmp_c|default:"-" }} °C</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Charger (ctmp):</span>
-                <span class="mono">{{ diag.ctmp_c|default:"-" }} °C</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Gage (gtmp):</span>
-                <span class="mono">{{ diag.gtmp_c|default:"-" }} °C</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Connectivity Card -->
-    <div class="card">
-        <div class="card-title">Connectivity</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span>Source:</span>
-                {% if diag.connection_type == 'LTE' %}
-                    <span class="badge badge-primary">LTE</span>
-                {% elif diag.connection_type == 'WiFi' %}
-                    <span class="badge badge-success">WiFi</span>
-                {% else %}
-                    <span class="badge badge-secondary">Unknown</span>
-                {% endif %}
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Signal:</span>
-                <span class="mono">{{ diag.lte_sig|default:"-" }} dBm</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Provider:</span>
-                <span class="mono">{{ diag.net|default:"-" }}</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Wake & Configuration Card -->
-    <div class="card">
-        <div class="card-title">Wake & Configuration</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span>Wake Trigger:</span>
-                <span class="badge {% if diag.wake_trigger == 'pir' %}badge-danger{% elif diag.wake_trigger == 'setup' %}badge-warning{% else %}badge-success{% endif %}">
-                    {{ diag.wake_trigger|upper|default:"NORMAL" }}
-                </span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Wake Mode:</span>
-                <span class="mono">{{ diag.cfg_wake_mode|default:"-" }}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Wake Interval:</span>
-                <span class="mono">{{ diag.cfg_wake_interval|default:"-" }} mins</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>State:</span>
-                <span class="mono">{{ diag.state|default:"-" }}</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Sensor Readings Card -->
-    <div class="card">
-        <div class="card-title">Sensors</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span>Ambient Light:</span>
-                <span class="mono" style="font-weight: 600; color: var(--warning);">
-                    {{ diag.lux|default:"-" }} Lux
-                </span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Accel X:</span>
-                <span class="mono">{{ diag.accel_x|default:"-" }} mg</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Accel Y:</span>
-                <span class="mono">{{ diag.accel_y|default:"-" }} mg</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span>Accel Z:</span>
-                <span class="mono">{{ diag.accel_z|default:"-" }} mg</span>
-            </div>
-        </div>
-    </div>
+<!-- Key numbers -->
+<div class="tiles animate-in">
+    <div class="tile"><div class="t">Battery</div><div class="v {% if diag.soc is not None and diag.soc <= 20 %}text-danger{% endif %}">{{ diag.soc|default:"—" }}%</div></div>
+    <div class="tile"><div class="t">Vbat</div><div class="v">{{ diag.vbat_v|default:"—" }} V</div></div>
+    <div class="tile"><div class="t">Battery temp</div><div class="v">{{ diag.btmp_c|default:"—" }} °C</div></div>
+    <div class="tile"><div class="t">Wake trigger</div><div class="v" style="font-size: 1rem;">{{ diag.wake_trigger|default:"—"|upper }}</div></div>
+    <div class="tile"><div class="t">Uplink</div><div class="v" style="font-size: 1rem;">{{ diag.connection_type }}</div></div>
+    <div class="tile"><div class="t">Signal</div><div class="v" style="font-size: 1rem;">{{ diag.lte_sig|default:"—" }} dBm</div></div>
+    <div class="tile"><div class="t">Firmware</div><div class="v" style="font-size: 1rem;">{{ diag.fw_version|default:"—" }}</div></div>
+    <div class="tile"><div class="t">Reset cause</div><div class="v" style="font-size: 1rem;">{{ diag.reset_cause|default:"—" }}</div></div>
 </div>
 
-
-<div class="dashboard-grid animate-in" style="grid-template-columns: 2fr 1fr; animation-delay: 0.2s;">
+<!-- Issues detected -->
+{% with alerts=diag.get_decoded_alerts %}
+<div class="dashboard-grid animate-in" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); animation-delay: 0.05s;">
     <div class="card">
-        <div class="card-title">System Flags (Hex)</div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-            <div>
-                <small class="text-muted">Safety Status</small>
-                <div class="mono" style="font-size: 1.1rem; padding: 0.5rem; background: #222; border-radius: 4px; border: 1px solid var(--border);">{{ diag.safety|default:"0x00000000" }}</div>
-            </div>
-            <div>
-                <small class="text-muted">Charger Flags</small>
-                <div class="mono" style="font-size: 1.1rem; padding: 0.5rem; background: #222; border-radius: 4px; border: 1px solid var(--border);">{{ diag.chgflags|default:"0x00000000" }}</div>
-            </div>
-            <div>
-                <small class="text-muted">Fault Flags</small>
-                <div class="mono" style="font-size: 1.1rem; padding: 0.5rem; background: #222; border-radius: 4px; border: 1px solid var(--border);">{{ diag.faultflags|default:"0x00000000" }}</div>
-            </div>
-            <div>
-                <small class="text-muted">Charger Status</small>
-                <div class="mono" style="font-size: 1.1rem; padding: 0.5rem; background: #222; border-radius: 4px; border: 1px solid var(--border);">{{ diag.chgstat|default:"0x00000000" }}</div>
-            </div>
+        <div class="card-title">Issues detected in this packet</div>
+        {% for i in issues %}
+        <div class="issue {{ i.level }}">
+            <span class="badge {% if i.level == 'ERROR' %}badge-danger{% elif i.level == 'WARNING' %}badge-warning{% else %}badge-primary{% endif %}">{{ i.level }}</span>
+            <span class="badge badge-muted">{{ i.category }}</span>
+            <span>{{ i.message }}</span>
         </div>
+        {% empty %}
+        <p class="text-muted small">No problems found by the server checks.</p>
+        {% endfor %}
     </div>
-
     <div class="card">
-        <div class="card-title">Associated Media</div>
-        {% with images=diag.images.all %}
-        {% if images %}
-            {% for img in images %}
-            <div class="zoomable" onclick="openViewer('{{ img.image_file.url }}', '{{ diag.device_id }}', 'Captured: {{ img.device_timestamp|date:'Y-m-d H:i:s' }}')" style="aspect-ratio: 4/3; margin-top: 1rem; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); position: relative;">
-                <img src="{{ img.image_file.url }}" alt="Associated Capture" style="width: 100%; height: 100%; object-fit: cover;">
-                <div style="position: absolute; bottom: 0; left: 0; width: 100%; background: rgba(0,0,0,0.6); color: white; font-size: 0.65rem; padding: 0.25rem 0.5rem; display: flex; justify-content: space-between;" class="mono">
-                    <span>{{ img.device_timestamp|date:"Y-m-d H:i"|default:"Unknown" }}</span>
-                    <span>{% if img.width %}{{ img.width }}x{{ img.height }} ({{ img.megapixels }}MP){% endif %}</span>
+        <div class="card-title">Decoded hardware status</div>
+        {% for alert in alerts %}
+        <div class="issue {{ alert.type }}">
+            <span class="badge {% if alert.type == 'FAULT' or alert.type == 'CRITICAL' %}badge-danger{% else %}badge-primary{% endif %}">{{ alert.type }}</span>
+            <span>{{ alert.msg }}</span>
+        </div>
+        {% empty %}
+        <p class="text-muted small">No active hardware faults or alerts.</p>
+        {% endfor %}
+    </div>
+</div>
+{% endwith %}
+
+<!-- Media -->
+<div class="card animate-in" style="margin-bottom: 1.5rem;">
+    <div class="card-title">Associated media</div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
+        {% for img in diag.images.all %}
+        <div>
+            <div class="zoomable" onclick="openViewer('{{ img.image_file.url }}', '{{ diag.device_id }}', 'Captured: {{ img.device_timestamp|date:'Y-m-d H:i:s' }}')"
+                 style="aspect-ratio: 4/3; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); position: relative; background: #000;">
+                <img src="{{ img.image_file.url }}" alt="Associated capture" style="width: 100%; height: 100%; object-fit: cover;">
+                <div style="position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.65); color: #fff; font-size: 0.65rem; padding: 0.25rem 0.5rem; display: flex; justify-content: space-between;" class="mono">
+                    <span>{{ img.display_name }}</span>
+                    <span>{% if img.width %}{{ img.width }}x{{ img.height }}{% endif %}</span>
                 </div>
             </div>
-            {% endfor %}
-        {% else %}
-            <p class="text-muted">No images associated with this specific diagnostic record.</p>
-        {% endif %}
-        {% endwith %}
-        
-        {% with frames=diag.raw_frames.all %}
-        {% if frames %}
-            <div style="margin-top: 1.5rem;">
-                <small class="text-muted">Raw Frames ({{ frames.count }})</small>
-                {% for f in frames %}
-                <a href="{% url 'upload_detail' f.id %}" class="nav-link" style="font-size: 0.8rem; margin-top: 0.5rem;">Frame #{{ f.id }}</a>
-                {% endfor %}
+            <div style="display: flex; gap: 0.35rem; margin-top: 0.4rem; flex-wrap: wrap;">
+                {% if img.boxes_drawn %}<span class="badge badge-success">Boxes drawn</span>{% endif %}
+                {% if img.retransmit_count %}<span class="badge badge-warning">Retransmitted ×{{ img.retransmit_count }}</span>{% endif %}
+                {% if img.is_duplicate %}<span class="badge badge-danger">Duplicate name</span>{% endif %}
             </div>
-        {% endif %}
-        {% endwith %}
+        </div>
+        {% empty %}
+        <p class="text-muted small" style="grid-column: 1 / -1;">No image linked to this record yet. Images that arrive later are linked automatically by device timestamp.</p>
+        {% endfor %}
     </div>
-</div>
-
-<!-- Decoded Alerts Section -->
-<div class="animate-in" style="animation-delay: 0.3s; margin-top: 2rem;">
-    <h3 class="card-title">Hardware Alerts & Decoded Status</h3>
-    {% with alerts=diag.get_decoded_alerts %}
-    {% if alerts %}
-        <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-            {% for alert in alerts %}
-            <div class="card" style="padding: 0.75rem 1rem; border-left: 4px solid {% if alert.type == 'FAULT' or alert.type == 'CRITICAL' %}var(--danger){% else %}var(--primary){% endif %}; background: rgba(255,255,255,0.02);">
-                <div style="display: flex; align-items: center; gap: 1rem;">
-                    <span class="badge {% if alert.type == 'FAULT' or alert.type == 'CRITICAL' %}badge-danger{% else %}badge-primary{% endif %}" style="font-size: 0.7rem;">{{ alert.type }}</span>
-                    <span style="font-weight: 500; font-size: 0.95rem;">{{ alert.msg }}</span>
-                </div>
-            </div>
-            {% endfor %}
-        </div>
-    {% else %}
-        <div class="text-muted" style="font-size: 0.85rem; background: rgba(255,255,255,0.02); padding: 1rem; border-radius: 8px; border: 1px dashed var(--border);">
-            No active hardware faults or alerts detected for this record.
-        </div>
+    {% if boxes %}
+    <div style="margin-top: 1rem;">
+        <div class="card-title" style="margin-bottom: 0.5rem;">Detections ({{ boxes|length }})</div>
+        <table class="mini-table"><thead><tr><th>#</th><th>Confidence</th><th>x</th><th>y</th><th>w</th><th>h</th></tr></thead><tbody>
+        {% for b in boxes %}<tr><td>{{ forloop.counter }}</td><td class="mono">{{ b.conf }}%</td><td class="mono">{{ b.bx }}</td><td class="mono">{{ b.by }}</td><td class="mono">{{ b.bw }}</td><td class="mono">{{ b.bh }}</td></tr>{% endfor %}
+        </tbody></table>
+    </div>
     {% endif %}
-    {% endwith %}
+    {% with frames=diag.raw_frames.all %}{% if frames %}
+    <div style="margin-top: 1rem;">
+        <span class="text-muted small">Raw frames:</span>
+        {% for f in frames %}<a href="{% url 'upload_detail' f.id %}" class="badge badge-primary">#{{ f.id }}</a> {% endfor %}
+    </div>
+    {% endif %}{% endwith %}
 </div>
+
+<!-- Dynamic payload sections -->
+<div class="animate-in" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+    <h2 style="font-size: 1.25rem;">All reported values</h2>
+    <input id="fieldFilter" class="input" type="search" placeholder="Filter fields (e.g. lora, temp, exposure)..." style="min-width: 280px;">
+</div>
+<p class="text-muted small" style="margin-top: 0.25rem;">Built from the raw packet, so new firmware fields appear here automatically. Passwords are never shown.</p>
+
+{% for section in sections %}
+<div class="dyn-section">
+    <div class="section-title">{{ section.title }} <span class="line"></span></div>
+    <div class="diag-grid">
+        {% for g in section.groups %}
+        <div class="card dyn-group">
+            <div class="card-title">{{ g.title }}</div>
+            {% for r in g.rows %}
+            <div class="kv dyn-row {% if r.status %}st-{{ r.status }}{% endif %}" data-search="{{ r.label|lower }} {{ r.key|lower }} {{ g.title|lower }} {{ section.title|lower }}" title="{{ r.path }}">
+                <span class="k">{{ r.label }}</span>
+                <span class="v">{% if r.secret %}<span class="text-muted">•••••••• hidden</span>{% else %}{{ r.value }}{% if r.unit %} {{ r.unit }}{% endif %}{% endif %}</span>
+            </div>
+            {% endfor %}
+            {% for t in g.tables %}
+            <div class="dyn-row" data-search="{{ t.title|lower }}" style="margin-top: 0.5rem;">
+                <div class="small text-muted" style="margin-bottom: 0.25rem;">{{ t.title }}</div>
+                {% if t.rows %}
+                <table class="mini-table"><thead><tr>{% for c in t.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+                <tbody>{% for row in t.rows %}<tr>{% for cell in row %}<td class="mono">{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+                {% else %}<span class="text-muted small">(empty)</span>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% empty %}
+<p class="text-muted">This record has no raw payload stored.</p>
+{% endfor %}
+
+{% if events %}
+<div class="card" style="margin-top: 1.5rem;">
+    <div class="card-title">Server events linked to this record</div>
+    {% for e in events %}
+    <div class="issue {{ e.level }}">
+        <span class="badge {% if e.level == 'ERROR' %}badge-danger{% elif e.level == 'WARNING' %}badge-warning{% else %}badge-primary{% endif %}">{{ e.level }}</span>
+        <span class="small text-muted mono">{{ e.timestamp|date:"Y-m-d H:i:s" }}</span>
+        <span>{{ e.message }}</span>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<details class="raw card" style="margin-top: 1.5rem;">
+    <summary>Raw JSON (passwords masked)</summary>
+    <pre class="code" style="max-height: 500px; overflow: auto; margin-top: 0.75rem;">{{ raw_json }}</pre>
+</details>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const filterBox = document.getElementById('fieldFilter');
+    filterBox.addEventListener('input', () => {
+        const q = filterBox.value.trim().toLowerCase();
+        document.querySelectorAll('.dyn-group').forEach(g => {
+            let any = false;
+            g.querySelectorAll('.dyn-row').forEach(r => {
+                const hit = !q || r.dataset.search.includes(q);
+                r.classList.toggle('hidden-row', !hit);
+                any = any || hit;
+            });
+            g.classList.toggle('hidden-row', !any);
+        });
+        document.querySelectorAll('.dyn-section').forEach(s => {
+            s.classList.toggle('hidden-row', !s.querySelector('.dyn-group:not(.hidden-row)'));
+        });
+    });
+</script>
 {% endblock %}

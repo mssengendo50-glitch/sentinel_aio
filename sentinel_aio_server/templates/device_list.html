@@ -35,7 +35,9 @@
         <thead>
             <tr>
                 <th>Device ID</th>
-                <th>Server Reception</th>
+                <th>Last packet (UTC)</th>
+                <th>Issues 7d</th>
+                <th>Images</th>
                 <th>SOH</th>
                 <th>Battery</th>
                 <th>Voltage</th>
@@ -57,9 +59,12 @@
                         {% if device.lowbattery %}
                         <span class="badge badge-danger" style="animation: pulseDanger 2s infinite; font-size: 0.7rem;">CRITICAL</span>
                         {% endif %}
+                        {% if device.is_overdue %}<span class="badge badge-warning" title="No packet for more than 3 wake intervals">OVERDUE</span>{% endif %}
                     </div>
                 </td>
-                <td class="text-muted">{{ device.received_at|date:"Y-m-d H:i" }}</td>
+                <td class="text-muted">{{ device.received_at|date:"Y-m-d H:i" }}<div class="small">{% if device.age_minutes is not None %}{% if device.age_minutes < 120 %}{{ device.age_minutes }} min ago{% else %}{{ device.received_at|timesince }} ago{% endif %}{% endif %}</div></td>
+                <td>{% if device.issue_count %}<a class="badge badge-warning" href="{% url 'server_logs' %}?device={{ device.device_id|urlencode }}&level=problems">{{ device.issue_count }}</a>{% else %}<span class="text-muted">0</span>{% endif %}</td>
+                <td><a class="badge badge-primary" href="{% url 'image_gallery' %}?device={{ device.device_id|urlencode }}">{{ device.image_count }}</a></td>
                 <td>
                     <span class="badge badge-primary">
                         {{ device.soh|default:"0" }}%
@@ -67,7 +72,7 @@
                 </td>
                 <td>
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
-                        <div style="width: 40px; height: 8px; background: #222; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 40px; height: 8px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 4px; overflow: hidden;">
                             <div style="width: {{ device.soc|default:0 }}%; height: 100%; background: {% if device.soc > 20 %}var(--success){% else %}var(--danger){% endif %};"></div>
                         </div>
                         <span class="mono">{{ device.soc|default:0 }}%</span>
@@ -80,7 +85,7 @@
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="7" class="text-muted" style="text-align: center; padding: 3rem;">No devices found.</td></tr>
+            <tr><td colspan="9" class="text-muted" style="text-align: center; padding: 3rem;">No devices found.</td></tr>
             {% endfor %}
         </tbody>
     </table>

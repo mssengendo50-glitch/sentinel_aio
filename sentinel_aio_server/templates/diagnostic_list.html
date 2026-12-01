@@ -3,19 +3,46 @@
 {% block title %}Diagnostics | Sentinel AIO{% endblock %}
 
 {% block content %}
-<div class="page-header animate-in" style="display: flex; justify-content: space-between; align-items: flex-end;">
+<div class="page-header animate-in" style="display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap;">
     <div>
         <h1 class="page-title">Diagnostic Logs</h1>
-        <p class="page-subtitle">Full historical telemetry data from all units.</p>
+        <p class="page-subtitle">Telemetry from all units &middot; {{ page_obj.paginator.count }} matching record{{ page_obj.paginator.count|pluralize }}.</p>
     </div>
-    <form method="GET" style="display: flex; gap: 0.5rem;">
-        <input type="text" name="q" value="{{ query }}" placeholder="Search device ID..." style="padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-main);">
-        <button type="submit" class="nav-link" style="padding: 0.5rem 1rem; width: auto; justify-content: center;">Search</button>
-        {% if query %}
-        <a href="?" class="nav-link" style="padding: 0.5rem 1rem; width: auto; justify-content: center; background: rgba(248, 81, 73, 0.1); color: var(--danger);">Clear</a>
-        {% endif %}
-    </form>
+    <div style="display: flex; gap: 0.5rem;">
+        <a class="btn" href="{% url 'export_diagnostics_csv' %}?{{ request.GET.urlencode }}" title="Every payload field as a column, for the current filter">Export CSV</a>
+        <a class="btn btn-primary" href="{% url 'export_diagnostics_zip' %}?{{ request.GET.urlencode }}" title="CSV + one JSON file per record, for the current filter">Download ZIP</a>
+    </div>
 </div>
+
+<form method="GET" class="filter-bar animate-in">
+    <label>Device
+        <select name="device" class="input">
+            <option value="">All devices</option>
+            {% for d in devices %}<option value="{{ d }}" {% if d == filters.device %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Search ID <input class="input" type="text" name="q" value="{{ filters.q }}" placeholder="part of device ID"></label>
+    <label>From <input class="input" type="date" name="from" value="{{ filters.from }}"></label>
+    <label>To <input class="input" type="date" name="to" value="{{ filters.to }}"></label>
+    <label>Trigger
+        <select name="trigger" class="input"><option value="">Any</option>
+            {% for t in triggers %}<option value="{{ t }}" {% if t == filters.trigger %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Reset cause
+        <select name="reset" class="input"><option value="">Any</option>
+            {% for t in resets %}<option value="{{ t }}" {% if t == filters.reset %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Firmware
+        <select name="fw" class="input"><option value="">Any</option>
+            {% for t in fws %}<option value="{{ t }}" {% if t == filters.fw %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+    </label>
+    <input type="hidden" name="per_page" value="{{ per_page }}">
+    <button type="submit" class="btn btn-primary">Apply</button>
+    {% if request.GET %}<a href="?" class="btn">Clear</a>{% endif %}
+</form>
 
 <div class="table-container animate-in" style="animation-delay: 0.1s;">
     <table>
@@ -23,70 +50,48 @@
             <tr>
                 <th>ID</th>
                 <th>Device</th>
-                <th>Server Reception</th>
+                <th>Received (UTC)</th>
+                <th>Device time</th>
                 <th>SOC</th>
-                <th>SOH</th>
-                <th>Adapter</th>
                 <th>Vbat</th>
                 <th>Btmp</th>
-                <th>Source</th>
-                <th>Action</th>
+                <th>Power</th>
+                <th>Trigger</th>
+                <th>Uplink</th>
+                <th>FW</th>
+                <th>Reset</th>
+                <th>Img</th>
+                <th></th>
             </tr>
         </thead>
         <tbody>
             {% for diag in page_obj %}
-            <tr>
+            <tr onclick="window.location='{% url 'diagnostic_detail' diag.id %}'" style="cursor: pointer;">
                 <td class="mono text-muted">#{{ diag.id }}</td>
                 <td class="mono" style="font-weight: 600;">{{ diag.device_id }}</td>
                 <td class="text-muted">{{ diag.received_at|date:"Y-m-d H:i:s" }}</td>
+                <td class="mono text-muted small">{{ diag.device_timestamp|date:"m-d H:i:s"|default:"—" }}</td>
                 <td>
-                    <span class="badge {% if diag.soc > 20 %}badge-success{% else %}badge-danger{% endif %}">
-                        {{ diag.soc|default:"-" }}%
-                    </span>
+                    {% if diag.soc is not None %}
+                    <span class="badge {% if diag.soc > 20 %}badge-success{% else %}badge-danger{% endif %}">{{ diag.soc }}%</span>
+                    {% else %}<span class="text-muted">—</span>{% endif %}
                 </td>
-                <td><span class="badge badge-primary">{{ diag.soh|default:"0" }}%</span></td>
-                <td>
-                    {% if diag.adapter %}
-                    <span class="badge badge-success">DC-IN</span>
-                    {% else %}
-                    <span class="badge badge-warning">BATT</span>
-                    {% endif %}
-                </td>
-                <td class="mono text-muted">{{ diag.vbat_v|default:"-" }} V</td>
-                <td class="mono text-muted">{{ diag.btmp_c|default:"0.0" }} °C</td>
-                <td>
-                    {% if diag.connection_type == 'LTE' %}
-                    <span class="badge badge-primary">LTE</span>
-                    {% elif diag.connection_type == 'WiFi' %}
-                    <span class="badge badge-success">WiFi</span>
-                    {% else %}
-                    <span class="text-muted small">-</span>
-                    {% endif %}
-                </td>
-                <td>
-                    <a href="{% url 'diagnostic_detail' diag.id %}" class="nav-link" style="padding: 0.25rem; font-size: 0.75rem;">Details</a>
-                </td>
+                <td class="mono">{{ diag.vbat_v|default:"—" }} V</td>
+                <td class="mono">{{ diag.btmp_c|default:"—" }} °C</td>
+                <td>{% if diag.adapter %}<span class="badge badge-success">DC-IN</span>{% else %}<span class="badge badge-muted">BATT</span>{% endif %}</td>
+                <td>{% if diag.wake_trigger %}<span class="badge {% if diag.wake_trigger == 'pir' %}badge-danger{% else %}badge-primary{% endif %}">{{ diag.wake_trigger }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td>{{ diag.connection_type }}</td>
+                <td class="mono small">{{ diag.fw_version|default:"—" }}</td>
+                <td class="small">{% if diag.reset_cause %}<span class="{% if 'brown' in diag.reset_cause or 'dog' in diag.reset_cause %}text-warning{% endif %}">{{ diag.reset_cause }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td class="mono">{% if diag.image_count %}<span class="badge badge-primary">{{ diag.image_count }}</span>{% else %}<span class="text-muted">0</span>{% endif %}</td>
+                <td><a href="{% url 'diagnostic_detail' diag.id %}" class="btn btn-sm">Details</a></td>
             </tr>
+            {% empty %}
+            <tr><td colspan="14" class="text-muted" style="text-align: center; padding: 3rem;">No diagnostics match these filters.</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
 
-{% if page_obj.has_other_pages %}
-<div style="display: flex; gap: 0.5rem; justify-content: center; margin-top: 3rem;" class="animate-in">
-    {% if page_obj.has_previous %}
-    <a href="?page=1{% if query %}&q={{ query }}{% endif %}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">First</a>
-    <a href="?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">&larr; Prev</a>
-    {% endif %}
-    
-    <span class="nav-link" style="width: auto; padding: 0.5rem 1rem; background: var(--bg-card); cursor: default; border: 1px solid var(--primary); color: var(--text-main);">
-        Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
-    </span>
-
-    {% if page_obj.has_next %}
-    <a href="?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Next &rarr;</a>
-    <a href="?page={{ page_obj.paginator.num_pages }}{% if query %}&q={{ query }}{% endif %}" class="nav-link" style="width: auto; padding: 0.5rem 1rem; border: 1px solid var(--border);">Last</a>
-    {% endif %}
-</div>
-{% endif %}
+{% include '_pagination.html' %}
 {% endblock %}

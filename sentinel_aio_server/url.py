@@ -23,7 +23,14 @@ from .views import (
     download_image_view,
     download_device_diagnostics_view,
     download_diagnostic_json_view,
-    TimeAPIView
+    TimeAPIView,
+    server_logs_view,
+    server_logs_download,
+    data_management_view,
+    export_images_zip,
+    export_diagnostics_zip,
+    export_diagnostics_csv,
+    relink_image_view,
 )
 
 urlpatterns = [
@@ -62,6 +69,15 @@ urlpatterns = [
     path('images/<int:img_id>/download/', download_image_view, name='download_image'),
     path('devices/<str:device_id>/download/diagnostics/', download_device_diagnostics_view, name='download_diagnostics'),
     path('diagnostics/<int:diag_id>/download/json/', download_diagnostic_json_view, name='download_diagnostic_json'),
+
+    # Logs, exports & storage management
+    path('logs/', server_logs_view, name='server_logs'),
+    path('logs/download/', server_logs_download, name='server_logs_download'),
+    path('data/', data_management_view, name='data_management'),
+    path('export/images.zip', export_images_zip, name='export_images_zip'),
+    path('export/diagnostics.zip', export_diagnostics_zip, name='export_diagnostics_zip'),
+    path('export/diagnostics.csv', export_diagnostics_csv, name='export_diagnostics_csv'),
+    path('images/<int:img_id>/relink/', relink_image_view, name='relink_image'),
 
 ]
 

@@ -9,8 +9,9 @@ border: 1px solid var(--border);
 border-radius: 12px;
 padding: 1.5rem;
 margin-bottom: 2rem;
-height: 400px;
+box-shadow: var(--shadow);
 }
+.chart-box { height: 360px; position: relative; }
 .gallery-strip {
 display: flex;
 gap: 1rem;
@@ -67,54 +68,73 @@ font-size: 0.75rem;
 font-weight: 600;
 text-transform: uppercase;
 }
-.conn-lte { background: rgba(88, 166, 255, 0.15); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.3); }
-.conn-wifi { background: rgba(63, 185, 80, 0.15); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.3); }
+.conn-lte { background: var(--badge-primary-bg); color: var(--badge-primary-fg); }
+.conn-wifi { background: var(--badge-success-bg); color: var(--badge-success-fg); }
+.metric-picker { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
+.metric-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.6rem; border-radius: 999px;
+               border: 1px solid var(--border); font-size: 0.75rem; background: var(--bg-sunken); }
+.metric-chip button { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.9rem; }
+.metric-chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.issue { display: flex; gap: 0.6rem; align-items: center; padding: 0.5rem 0.75rem; border-radius: 8px;
+         border: 1px solid var(--border); border-left-width: 4px; margin-bottom: 0.4rem; font-size: 0.875rem; }
+.issue.ERROR { border-left-color: var(--danger); } .issue.WARNING { border-left-color: var(--warning); } .issue.INFO { border-left-color: var(--primary); }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
 {% endblock %}
 
 {% block content %}
 <div class="page-header animate-in">
-    <div style="display: flex; align-items: center; justify-content: space-between;">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
         <div>
-        <div style="display: flex; align-items: center; gap: 1rem;">
-            <h1 class="page-title mono" style="margin: 0;">{{ device_id }}</h1>
-            {% if latest.lowbattery %}
-            <span class="badge badge-danger" style="animation: pulse 2s infinite; font-size: 0.8rem; padding: 0.4rem 0.8rem;">CRITICAL</span>
-            {% endif %}
+            <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                <h1 class="page-title mono" style="margin: 0; font-size: 1.6rem;">{{ device_id }}</h1>
+                {% if latest.lowbattery %}<span class="badge badge-danger" style="animation: pulse 2s infinite;">CRITICAL BATTERY</span>{% endif %}
+                {% if is_overdue %}<span class="badge badge-warning" title="No packet for more than 3 wake intervals">OVERDUE</span>{% endif %}
+            </div>
+            <p class="page-subtitle" style="margin-top: 0.35rem;">
+                Last packet {{ latest.received_at|date:"Y-m-d H:i:s"|default:"never" }} UTC{% if age_minutes is not None %} ({{ age_minutes }} min ago){% endif %}
+                &middot; wake interval {{ latest.cfg_wake_interval|default:"?" }} min
+                &middot; {{ diagnostic_total }} diagnostics &middot; {{ image_total }} images
+            </p>
         </div>
-        <p class="page-subtitle">Hardware ID: {{ device_id }} | Server Reception: {{ latest.received_at|date:"Y-m-d H:i:s" }}</p>
-        </div>
-        <div style="display: flex; gap: 1rem;">
-            <div class="card" style="padding: 0.75rem 1.5rem; text-align: center;">
-                <div class="card-title" style="margin-bottom: 0.25rem;">Connection</div>
-                <div class="stat-value" style="font-size: 1.2rem;">
-                    {% if latest.connection_type == 'LTE' %}
-                    <span class="conn-badge conn-lte">LTE</span>
-                    {% elif latest.connection_type == 'WiFi' %}
-                    <span class="conn-badge conn-wifi">WiFi</span>
-                    {% else %}
-                    <span class="badge">{{ latest.connection_type }}</span>
-                    {% endif %}
-                </div>
-            </div>
-            <div class="card" style="padding: 0.75rem 1.5rem; text-align: center;">
-                <div class="card-title" style="margin-bottom: 0.25rem;">Battery</div>
-                <div class="stat-value" style="font-size: 1.2rem;">{{ latest.soc|default:0 }}%</div>
-            </div>
-            <div class="card" style="padding: 0.75rem 1.5rem; text-align: center;">
-                <div class="card-title" style="margin-bottom: 0.25rem;">Temp</div>
-                <div class="stat-value" style="font-size: 1.2rem;">{{ latest.btmp_c|default:"0.0" }}°C</div>
-            </div>
-            <a href="{% url 'download_diagnostics' device_id %}" class="nav-link"
-                style="width: auto; height: fit-content; align-self: center; background: rgba(255,255,255,0.05); color: var(--text-main); font-weight: 600; border: 1px solid var(--border);">
-                Export Diagnostics (CSV)
-            </a>
-            <a href="{% url 'device_configure' device_id %}" class="nav-link"
-                style="width: auto; height: fit-content; align-self: center; background: var(--primary); color: #000; font-weight: 600; border: none;">
-                Configure
-            </a>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <a href="{% url 'diagnostic_list' %}?device={{ device_id|urlencode }}" class="btn">All diagnostics</a>
+            <a href="{% url 'image_gallery' %}?device={{ device_id|urlencode }}" class="btn">All images</a>
+            <a href="{% url 'server_logs' %}?device={{ device_id|urlencode }}" class="btn">Logs</a>
+            <a href="{% url 'download_diagnostics' device_id %}" class="btn">Export CSV</a>
+            <a href="{% url 'export_images_zip' %}?device={{ device_id|urlencode }}" class="btn">Images ZIP</a>
+            <a href="{% url 'device_configure' device_id %}" class="btn btn-primary">Configure</a>
         </div>
     </div>
 </div>
+
+<div class="tiles animate-in" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem;">
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Battery</div><div class="stat-value" style="font-size: 1.3rem;">{{ latest.soc|default:"—" }}%</div></div>
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Vbat</div><div class="stat-value" style="font-size: 1.3rem;">{{ latest.vbat_v|default:"—" }} V</div></div>
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Temp</div><div class="stat-value" style="font-size: 1.3rem;">{{ latest.btmp_c|default:"—" }}°C</div></div>
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Uplink</div><div class="stat-value" style="font-size: 1.1rem;">
+        {% if latest.connection_type == 'LTE' %}<span class="conn-badge conn-lte">LTE</span>{% elif latest.connection_type == 'WiFi' %}<span class="conn-badge conn-wifi">WiFi</span>{% else %}<span class="badge badge-muted">{{ latest.connection_type|default:"—" }}</span>{% endif %}
+    </div></div>
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Firmware</div><div class="stat-value mono" style="font-size: 1.1rem;">{{ latest.fw_version|default:"—" }}</div></div>
+    <div class="card" style="padding: 0.75rem 1rem;"><div class="card-title" style="margin-bottom: 0.25rem;">Last trigger</div><div class="stat-value" style="font-size: 1.1rem;">{{ latest.wake_trigger|default:"—"|upper }}</div></div>
+</div>
+
+{% if latest_issues or events %}
+<div class="dashboard-grid animate-in" style="grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));">
+    <div class="card">
+        <div class="card-title">Issues in latest packet</div>
+        {% for i in latest_issues %}
+        <div class="issue {{ i.level }}"><span class="badge {% if i.level == 'ERROR' %}badge-danger{% elif i.level == 'WARNING' %}badge-warning{% else %}badge-primary{% endif %}">{{ i.level }}</span>{{ i.message }}</div>
+        {% empty %}<p class="text-muted small">None.</p>{% endfor %}
+    </div>
+    <div class="card">
+        <div class="card-title">Recent server events</div>
+        {% for e in events %}
+        <div class="issue {{ e.level }}"><span class="small text-muted mono" style="white-space: nowrap;">{{ e.timestamp|date:"m-d H:i" }}</span>{{ e.message }}{% if e.details.count %} <span class="text-muted small">×{{ e.details.count }}</span>{% endif %}</div>
+        {% empty %}<p class="text-muted small">None.</p>{% endfor %}
+        <a href="{% url 'server_logs' %}?device={{ device_id|urlencode }}" class="small" style="color: var(--primary);">All logs for this device &rarr;</a>
+    </div>
+</div>
+{% endif %}
 
 <div class="animate-in"
     style="animation-delay: 0.1s; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; margin-bottom: 2rem;">
@@ -134,13 +154,13 @@ text-transform: uppercase;
         <div class="signal-meter">
             {% with sig=latest.lte_sig|default:-120 %}
             {% if sig > -70 %}
-            <div class="signal-fill" style="width: 100%; background: #3fb950;"></div>
+            <div class="signal-fill" style="width: 100%; background: var(--success);"></div>
             {% elif sig > -85 %}
-            <div class="signal-fill" style="width: 75%; background: #3fb950;"></div>
+            <div class="signal-fill" style="width: 75%; background: var(--success);"></div>
             {% elif sig > -100 %}
-            <div class="signal-fill" style="width: 50%; background: #d29922;"></div>
+            <div class="signal-fill" style="width: 50%; background: var(--warning);"></div>
             {% else %}
-            <div class="signal-fill" style="width: 25%; background: #f85149;"></div>
+            <div class="signal-fill" style="width: 25%; background: var(--danger);"></div>
             {% endif %}
             {% endwith %}
         </div>
@@ -175,7 +195,17 @@ text-transform: uppercase;
             <span class="mono">{{ latest.device_timestamp|date:"H:i:s"|default:"-" }}</span>
         </div>
     </div>
+
+    {% for section in latest_sections %}{% for g in section.groups %}{% if g.title == 'Last LoRa transmission' or g.title == 'AI model' or g.title == 'Wake counters' or g.title == 'Last session' or g.title == 'Firmware slot' %}
+    <div class="card">
+        <div class="card-title">{{ g.title }}</div>
+        {% for r in g.rows %}
+        <div class="kv {% if r.status %}st-{{ r.status }}{% endif %}"><span class="k">{{ r.label }}</span><span class="v">{% if r.secret %}hidden{% else %}{{ r.value }}{% if r.unit %} {{ r.unit }}{% endif %}{% endif %}</span></div>
+        {% endfor %}
+    </div>
+    {% endif %}{% endfor %}{% endfor %}
 </div>
+{% if latest %}<p class="small" style="margin: -1rem 0 2rem;"><a href="{% url 'diagnostic_detail' latest.id %}" style="color: var(--primary);">See every value in the latest packet &rarr;</a></p>{% endif %}
 
 <div class="animate-in" style="animation-delay: 0.1s;">
     <h3 style="margin-bottom: 1rem; font-size: 1.25rem;">Recent Snapshots</h3>
@@ -183,14 +213,15 @@ text-transform: uppercase;
         {% for img in images %}
         <div class="gallery-item zoomable"
             onclick="openViewer('{{ img.image_file.url }}', '{{ device_id }}', 'Captured: {{ img.device_timestamp|date:'Y-m-d H:i:s' }}')">
-            <img src="{{ img.image_file.url }}" alt="Capture">
+            <img src="{{ img.image_file.url }}" alt="Capture" loading="lazy">
+            {% if img.retransmit_count or img.is_duplicate %}<span class="badge" style="position: absolute; top: 0.5rem; left: 0.5rem; background: rgba(154,103,0,0.92); color: #fff;">{% if img.is_duplicate %}DUP NAME{% else %}RE-SENT ×{{ img.retransmit_count }}{% endif %}</span>{% endif %}
             <div class="gallery-timestamp">
                 <div style="display: flex; justify-content: space-between;">
                     <span>{{ img.device_timestamp|date:"Y-m-d H:i"|default:img.uploaded_at|date:"H:i" }}</span>
                     <span>{% if img.width %}{{ img.width }}x{{ img.height }}{% endif %}</span>
                 </div>
                 <div style="font-size: 0.6rem; margin-top: 2px; opacity: 0.8; text-align: right;">
-                    {{ img.image_file.size|filesizeformat }}
+                    {% if img.file_size %}{{ img.file_size|filesizeformat }}{% endif %}
                 </div>
             </div>
             <div style="position: absolute; top: 0.5rem; right: 0.5rem; display: flex; gap: 0.25rem; z-index: 10;">
@@ -214,17 +245,41 @@ text-transform: uppercase;
 </div>
 
 <div class="chart-container animate-in" style="animation-delay: 0.2s;">
-    <div class="card-title">Battery & Voltage Telemetry History</div>
-    <canvas id="deviceChart"></canvas>
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+        <div class="card-title" style="margin: 0;">Telemetry history</div>
+        <form method="get" style="display: flex; gap: 0.5rem; align-items: center;">
+            <span class="small text-muted">Last</span>
+            <select name="points" class="input" onchange="this.form.submit()">
+                <option value="25" {% if n_points == 25 %}selected{% endif %}>25</option>
+                <option value="50" {% if n_points == 50 %}selected{% endif %}>50</option>
+                <option value="100" {% if n_points == 100 %}selected{% endif %}>100</option>
+                <option value="250" {% if n_points == 250 %}selected{% endif %}>250</option>
+                <option value="500" {% if n_points == 500 %}selected{% endif %}>500</option>
+            </select>
+            <span class="small text-muted">packets</span>
+        </form>
+    </div>
+    <div class="metric-picker">
+        <select id="metricSelect" class="input" style="max-width: 420px;">
+            <option value="">+ Add a metric to the chart...</option>
+        </select>
+        <div id="metricChips" style="display: flex; gap: 0.4rem; flex-wrap: wrap;"></div>
+    </div>
+    <div class="chart-box"><canvas id="deviceChart"></canvas></div>
+    <p class="small text-muted" style="margin-top: 0.5rem;">Every numeric value the device reports can be plotted, including new firmware fields. Click a point to open that packet.</p>
 </div>
 
 <div class="card animate-in" style="animation-delay: 0.3s;">
-    <div class="card-title">Recent Logs</div>
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div class="card-title">Recent packets (latest 50)</div>
+        <a href="{% url 'diagnostic_list' %}?device={{ device_id|urlencode }}" class="btn btn-sm">View all {{ diagnostic_total }} &rarr;</a>
+    </div>
     <div class="table-container" style="border: none; margin-bottom: 0;">
         <table>
             <thead>
                 <tr>
-                    <th>Timestamp</th>
+                    <th>Received (UTC)</th>
+                    <th>Trigger</th>
                     <th>State</th>
                     <th>Soc</th>
                     <th>Voltage</th>
@@ -237,15 +292,16 @@ text-transform: uppercase;
                 {% for diag in diagnostics %}
                 <tr onclick="window.location='{% url 'diagnostic_detail' diag.id %}'" style="cursor: pointer;">
                     <td class="text-muted">{{ diag.received_at|date:"Y-m-d H:i:s" }}</td>
-                    <td><span class="badge badge-primary">{{ diag.state }}</span></td>
+                    <td>{{ diag.wake_trigger|default:"—" }}</td>
+                    <td><span class="badge badge-primary">{{ diag.state|default:"—" }}</span></td>
                     <td class="mono">{{ diag.soc }}%</td>
                     <td class="mono text-muted">{{ diag.vbat_v|default:"-" }} V</td>
-                    <td class="mono">{{ diag.cycles|default:"-" }}</td>
+                    <td class="mono">{{ diag.cycles|default_if_none:"-" }}</td>
                     <td>
                         {% if diag.adapter %}
                         <span class="badge badge-success">DC-IN</span>
                         {% else %}
-                        <span class="badge badge-warning">BATT</span>
+                        <span class="badge badge-muted">BATT</span>
                         {% endif %}
                     </td>
                     <td style="text-align: right;">
@@ -264,100 +320,67 @@ text-transform: uppercase;
 {% endblock %}
 
 {% block extra_js %}
+{{ chart_json|json_script:"chart-data" }}
 <script>
-    const chartData = {{ chart_data_json| safe }};
-    const labels = chartData.map(d => new Date(d.received_at).toLocaleTimeString());
-    const socData = chartData.map(d => d.soc);
-    const vbatData = chartData.map(d => d.vbat / 1000); // Scaled to Volts (V)
-    const tempData = chartData.map(d => d.btmp / 10); // Temperature in C
-    const vchgData = chartData.map(d => (d.vchg || 0) / 1000); // Scaled to Volts (V)
+(function () {
+    const data = JSON.parse(document.getElementById('chart-data').textContent);
+    const palette = ['#3fb950', '#58a6ff', '#f85149', '#d29922', '#bc8cff', '#39c5cf', '#ff7b72', '#e3b341'];
+    const storeKey = 'metrics:{{ device_id|escapejs }}';
+    let selected;
+    try { selected = JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { selected = null; }
+    if (!Array.isArray(selected)) selected = data.default.slice();
+    selected = selected.filter(p => data.series[p]);
 
-    const ctx = document.getElementById('deviceChart').getContext('2d');
-    new Chart(ctx, {
-        type: 'line',
-        data: {
-            labels: labels,
-            datasets: [
-                {
-                    label: 'Battery SOC (%)',
-                    data: socData,
-                    borderColor: '#3fb950',
-                    backgroundColor: 'rgba(63, 185, 80, 0.1)',
-                    tension: 0.4,
-                    fill: true,
-                    yAxisID: 'y'
-                },
-                {
-                    label: 'Voltage (V)',
-                    data: vbatData,
-                    borderColor: '#58a6ff',
-                    backgroundColor: 'transparent',
-                    tension: 0.4,
-                    yAxisID: 'y1'
-                },
-                {
-                    label: 'Temperature (°C)',
-                    data: tempData,
-                    borderColor: '#f85149',
-                    backgroundColor: 'transparent',
-                    tension: 0.4,
-                    yAxisID: 'y2',
-                    hidden: true // Hidden by default to reduce clutter
-                },
-                {
-                    label: 'Charger Voltage (V)',
-                    data: vchgData,
-                    borderColor: '#d29922', // warning yellow
-                    backgroundColor: 'transparent',
-                    tension: 0.4,
-                    yAxisID: 'y1',
-                    hidden: true // Hidden by default to reduce clutter
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            scales: {
-                y: {
-                    type: 'linear',
-                    display: true,
-                    position: 'left',
-                    grid: { color: 'rgba(255,255,255,0.05)' },
-                    ticks: { color: '#8b949e' },
-                    min: 0,
-                    max: 100
-                },
-                y1: {
-                    type: 'linear',
-                    display: true,
-                    position: 'right',
-                    title: { display: true, text: 'Voltage (V)', color: '#8b949e' },
-                    grid: { drawOnChartArea: false },
-                    ticks: { color: '#8b949e' }
-                },
-                y2: {
-                    type: 'linear',
-                    display: true,
-                    position: 'right',
-                    title: { display: true, text: 'Temp (°C)', color: '#8b949e' },
-                    grid: { drawOnChartArea: false },
-                    ticks: { color: '#8b949e' }
-                },
-                x: {
-                    grid: { display: false },
-                    ticks: { color: '#8b949e' }
-                }
-            },
-            plugins: {
-                legend: {
-                    labels: { color: '#c9d1d9', font: { family: 'Inter' } }
-                }
-            }
-        }
+    const sel = document.getElementById('metricSelect');
+    const chips = document.getElementById('metricChips');
+    Object.entries(data.labels).forEach(([path, label]) => {
+        const o = document.createElement('option'); o.value = path; o.textContent = label; sel.appendChild(o);
     });
 
-    // Automatically refresh the page every 60 seconds
-    setTimeout(() => location.reload(), 60000);
+    const labels = data.times.map(t => t ? new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '?');
+    let chart;
+
+    function render() {
+        try { localStorage.setItem(storeKey, JSON.stringify(selected)); } catch (e) {}
+        chips.innerHTML = '';
+        selected.forEach((p, i) => {
+            const c = document.createElement('span'); c.className = 'metric-chip';
+            c.innerHTML = '<i style="background:' + palette[i % palette.length] + '"></i>';
+            c.appendChild(document.createTextNode(data.labels[p]));
+            const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.title = 'Remove';
+            x.onclick = () => { selected = selected.filter(q => q !== p); render(); };
+            c.appendChild(x); chips.appendChild(c);
+        });
+        const tc = themeColors();
+        const scales = { x: { grid: { display: false }, ticks: { color: tc.muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } };
+        const datasets = selected.map((p, i) => {
+            const axis = 'y' + i;
+            scales[axis] = { type: 'linear', position: i % 2 ? 'right' : 'left', display: i < 2,
+                             grid: { color: tc.grid, drawOnChartArea: i === 0 }, ticks: { color: palette[i % palette.length] } };
+            return { label: data.labels[p], data: data.series[p], borderColor: palette[i % palette.length],
+                     backgroundColor: palette[i % palette.length], tension: 0, spanGaps: true,
+                     pointRadius: data.times.length > 150 ? 0 : 2, borderWidth: 2, yAxisID: axis };
+        });
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('deviceChart'), {
+            type: 'line', data: { labels, datasets },
+            options: {
+                responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                scales,
+                plugins: { legend: { display: false } },
+                onClick: (evt, els) => { if (els.length) window.location = '/diagnostics/' + data.ids[els[0].index] + '/'; }
+            }
+        });
+    }
+    sel.addEventListener('change', () => {
+        if (sel.value && !selected.includes(sel.value)) { selected.push(sel.value); render(); }
+        sel.value = '';
+    });
+    render();
+    window.addEventListener('themeChanged', render);
+})();
+
+// Refresh every 2 minutes (keeps chart selection - it is remembered per device)
+setTimeout(() => location.reload(), 120000);
 </script>
 {% endblock %}

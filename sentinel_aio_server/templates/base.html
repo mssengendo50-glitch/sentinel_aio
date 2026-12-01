@@ -16,31 +16,58 @@
             --bg-deep: #0a0e14;
             --bg-card: rgba(22, 27, 34, 0.6);
             --bg-card-hover: rgba(28, 33, 40, 0.8);
+            --bg-sunken: rgba(0, 0, 0, 0.35);
+            --bg-input: rgba(13, 17, 23, 0.8);
+            --th-bg: rgba(255, 255, 255, 0.02);
+            --row-hover: rgba(88, 166, 255, 0.05);
             --border: rgba(255, 255, 255, 0.08);
             --text-main: #c9d1d9;
             --text-muted: #8b949e;
             --primary: #58a6ff;
+            --primary-contrast: #0a0e14;
             --primary-glow: #bd58ff;
             --success: #3fb950;
             --warning: #d29922;
             --danger: #f85149;
             --accent-glow: rgba(88, 166, 255, 0.15);
-            --sidebar-width: 260px;
+            --code-bg: #000;
+            --code-fg: #88ee88;
+            --shadow: 0 4px 20px rgba(0,0,0,0.2);
+            --badge-success-fg: #56d364; --badge-success-bg: rgba(63, 185, 80, 0.15);
+            --badge-warning-fg: #e3b341; --badge-warning-bg: rgba(210, 153, 34, 0.15);
+            --badge-danger-fg: #ff7b72;  --badge-danger-bg: rgba(248, 81, 73, 0.15);
+            --badge-primary-fg: #79c0ff; --badge-primary-bg: rgba(88, 166, 255, 0.15);
+            --badge-muted-fg: #8b949e;   --badge-muted-bg: rgba(139, 148, 158, 0.15);
+            --sidebar-width: 240px;
         }
 
+        [data-theme="light"] .sidebar-brand { text-shadow: none; }
         [data-theme="light"] {
-            --bg-deep: #f6f8fa;
-            --bg-card: rgba(255, 255, 255, 0.6);
-            --bg-card-hover: rgba(255, 255, 255, 0.9);
-            --border: rgba(31, 35, 40, 0.15);
+            --bg-deep: #eef1f5;
+            --bg-card: #ffffff;
+            --bg-card-hover: #f3f5f8;
+            --bg-sunken: #f1f3f6;
+            --bg-input: #ffffff;
+            --th-bg: #f6f8fa;
+            --row-hover: rgba(9, 105, 218, 0.06);
+            --border: #d0d7de;
             --text-main: #1f2328;
-            --text-muted: #656d76;
+            --text-muted: #57606a;
             --primary: #0969da;
+            --primary-contrast: #ffffff;
             --primary-glow: #8250df;
             --success: #1a7f37;
             --warning: #9a6700;
             --danger: #cf222e;
             --accent-glow: rgba(9, 105, 218, 0.1);
+            --code-bg: #f6f8fa;
+            --code-fg: #1f2328;
+            --shadow: 0 1px 3px rgba(31,35,40,0.08), 0 4px 12px rgba(31,35,40,0.05);
+            --badge-success-fg: #116329; --badge-success-bg: #dafbe1;
+            --badge-warning-fg: #7d4e00; --badge-warning-bg: #fff8c5;
+            --badge-danger-fg: #a40e26;  --badge-danger-bg: #ffebe9;
+            --badge-primary-fg: #0550ae; --badge-primary-bg: #ddf4ff;
+            --badge-muted-fg: #57606a;   --badge-muted-bg: #eaeef2;
         }
 
         * {
@@ -50,7 +77,7 @@
         }
 
         body {
-            background: var(--bg-deep) radial-gradient(circle at 50% 0%, rgba(88, 166, 255, 0.1) 0%, rgba(0,0,0,0) 50%);
+            background: var(--bg-deep) radial-gradient(circle at 50% 0%, var(--accent-glow) 0%, rgba(0,0,0,0) 50%);
             background-size: 100% 100vh;
             background-attachment: fixed;
             color: var(--text-main);
@@ -80,7 +107,7 @@
             font-weight: 700;
             color: var(--primary);
             text-shadow: 0 0 15px rgba(88, 166, 255, 0.4);
-            margin-bottom: 3rem;
+            margin-bottom: 2rem;
             display: flex;
             align-items: center;
             gap: 0.75rem;
@@ -159,11 +186,11 @@
             border-radius: 16px;
             padding: 1.5rem;
             transition: transform 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            box-shadow: var(--shadow);
         }
 
         .card:hover {
-            transform: translateY(-4px) scale(1.01);
+            transform: translateY(-2px);
             box-shadow: 0 12px 30px rgba(88, 166, 255, 0.1);
             border-color: rgba(88, 166, 255, 0.3);
         }
@@ -193,7 +220,7 @@
             border: 1px solid var(--border);
             border-radius: 16px;
             margin-bottom: 2rem;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            box-shadow: var(--shadow);
         }
 
         table {
@@ -203,8 +230,8 @@
         }
 
         th {
-            background-color: rgba(255,255,255,0.02);
-            padding: 1rem;
+            background-color: var(--th-bg);
+            padding: 0.75rem 1rem;
             font-size: 0.75rem;
             text-transform: uppercase;
             font-weight: 600;
@@ -213,7 +240,7 @@
         }
 
         td {
-            padding: 1rem;
+            padding: 0.75rem 1rem;
             border-bottom: 1px solid var(--border);
             font-size: 0.875rem;
             color: var(--text-main);
@@ -225,7 +252,7 @@
         }
 
         tr:hover td {
-            background-color: rgba(88, 166, 255, 0.05);
+            background-color: var(--row-hover);
         }
 
         /* Badges */
@@ -241,10 +268,76 @@
             border: 1px solid rgba(255,255,255,0.1);
         }
 
-        .badge-success { background: linear-gradient(135deg, rgba(63, 185, 80, 0.2), rgba(63, 185, 80, 0.1)); color: #56d364; border-color: rgba(63, 185, 80, 0.2); }
-        .badge-warning { background: linear-gradient(135deg, rgba(210, 153, 34, 0.2), rgba(210, 153, 34, 0.1)); color: #e3b341; border-color: rgba(210, 153, 34, 0.2); }
-        .badge-danger { background: linear-gradient(135deg, rgba(248, 81, 73, 0.2), rgba(248, 81, 73, 0.1)); color: #ff7b72; border-color: rgba(248, 81, 73, 0.2); }
-        .badge-primary { background: linear-gradient(135deg, rgba(88, 166, 255, 0.2), rgba(88, 166, 255, 0.1)); color: #79c0ff; border-color: rgba(88, 166, 255, 0.2); }
+        .badge { box-shadow: none; }
+        .badge-success { background: var(--badge-success-bg); color: var(--badge-success-fg); border-color: transparent; }
+        .badge-warning { background: var(--badge-warning-bg); color: var(--badge-warning-fg); border-color: transparent; }
+        .badge-danger  { background: var(--badge-danger-bg);  color: var(--badge-danger-fg);  border-color: transparent; }
+        .badge-primary { background: var(--badge-primary-bg); color: var(--badge-primary-fg); border-color: transparent; }
+        .badge-secondary, .badge-muted { background: var(--badge-muted-bg); color: var(--badge-muted-fg); border-color: transparent; }
+        a.badge { text-decoration: none; }
+
+        /* Text helpers */
+        .text-muted { color: var(--text-muted); }
+        .text-success { color: var(--success); }
+        .text-warning { color: var(--warning); }
+        .text-danger { color: var(--danger); }
+        .small { font-size: 0.8rem; }
+
+        /* Buttons & inputs */
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+            padding: 0.5rem 0.9rem; border-radius: 8px; font: inherit; font-size: 0.85rem; font-weight: 600;
+            border: 1px solid var(--border); background: var(--bg-card); color: var(--text-main);
+            cursor: pointer; text-decoration: none; white-space: nowrap; transition: background 0.15s, border-color 0.15s;
+        }
+        .btn:hover { background: var(--bg-card-hover); border-color: var(--primary); }
+        .btn-primary { background: var(--primary); color: var(--primary-contrast); border-color: var(--primary); }
+        .btn-primary:hover { background: var(--primary); filter: brightness(1.1); }
+        .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+        .btn-danger:hover { background: var(--danger); filter: brightness(1.1); }
+        .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.75rem; }
+        .input, select.input {
+            padding: 0.45rem 0.7rem; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--bg-input); color: var(--text-main); font: inherit; font-size: 0.85rem;
+        }
+        .input:focus { outline: 2px solid var(--accent-glow); border-color: var(--primary); }
+        [data-theme="dark"] input[type="date"].input { color-scheme: dark; }
+
+        .filter-bar {
+            display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-end;
+            background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px;
+            padding: 0.9rem 1rem; margin-bottom: 1.5rem; box-shadow: var(--shadow);
+        }
+        .filter-bar label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.7rem;
+            text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 600; }
+
+        .sunken {
+            background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem;
+        }
+        pre.code, code.code {
+            background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border);
+            border-radius: 8px; padding: 1rem; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;
+        }
+
+        /* Key/value rows */
+        .kv { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 0;
+              border-bottom: 1px dashed var(--border); font-size: 0.875rem; }
+        .kv:last-child { border-bottom: none; }
+        .kv .k { color: var(--text-muted); }
+        .kv .v { font-family: 'JetBrains Mono', monospace; text-align: right; word-break: break-all; }
+        .kv.st-warn .v { color: var(--warning); font-weight: 600; }
+        .kv.st-bad .v { color: var(--danger); font-weight: 700; }
+        .kv.st-ok .v { color: var(--success); }
+
+        /* Meters */
+        .meter { height: 8px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+        .meter > div { height: 100%; background: var(--primary); }
+        .meter.warn > div { background: var(--warning); }
+        .meter.bad > div { background: var(--danger); }
+
+        /* Pagination */
+        .pager { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; align-items: center; margin: 2rem 0; }
+        .pager form { display: flex; gap: 0.35rem; align-items: center; }
 
         /* Typography Helper */
         .mono { font-family: 'JetBrains Mono', monospace; }
@@ -344,16 +437,16 @@
             left: 0;
             width: 100%;
             text-align: center;
-            color: var(--text-main);
+            color: #f0f3f6;
         }
 
         .viewer-close {
             position: absolute;
             top: 2rem;
             right: 2rem;
-            background: rgba(255,255,255,0.1);
-            border: 1px solid var(--border);
-            color: white;
+            background: rgba(255,255,255,0.15);
+            border: 1px solid rgba(255,255,255,0.3);
+            color: #fff;
             padding: 0.5rem 1rem;
             border-radius: 8px;
             cursor: pointer;
@@ -383,6 +476,8 @@
             <li><a href="{% url 'diagnostic_list' %}" class="nav-link {% if request.resolver_match.url_name == 'diagnostic_list' %}active{% endif %}">Diagnostics</a></li>
             <li><a href="{% url 'image_gallery' %}" class="nav-link {% if request.resolver_match.url_name == 'image_gallery' %}active{% endif %}">Gallery</a></li>
             <li><a href="{% url 'view_uploads' %}" class="nav-link {% if request.resolver_match.url_name == 'view_uploads' %}active{% endif %}">Raw Frames</a></li>
+            <li><a href="{% url 'server_logs' %}" class="nav-link {% if request.resolver_match.url_name == 'server_logs' %}active{% endif %}">Server Logs{% if nav_errors_24h %}<span class="badge badge-danger" style="margin-left:auto; padding: 0.15rem 0.5rem;" title="Errors in the last 24 h">{{ nav_errors_24h }}</span>{% endif %}</a></li>
+            <li><a href="{% url 'data_management' %}" class="nav-link {% if request.resolver_match.url_name == 'data_management' %}active{% endif %}">Storage &amp; Data</a></li>
             <li style="margin-top: 2rem;"><a href="{% url 'admin:index' %}" class="nav-link">System Admin</a></li>
         </ul>
         <div style="margin-top: auto;">
@@ -403,7 +498,7 @@
             <img id="viewerImg" src="" alt="Full size view">
             <div class="viewer-info">
                 <div id="viewerTitle" style="font-weight: 700; font-size: 1.1rem; margin-bottom: 0.2rem;"></div>
-                <div id="viewerSubtitle" style="font-size: 0.85rem; color: var(--text-muted);" class="mono"></div>
+                <div id="viewerSubtitle" style="font-size: 0.85rem; color: #c9d1d9;" class="mono"></div>
             </div>
         </div>
     </div>
@@ -432,6 +527,14 @@
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') closeViewer();
         });
+
+        // Colours for Chart.js that follow the current theme
+        function themeColors() {
+            const cs = getComputedStyle(document.documentElement);
+            const v = n => cs.getPropertyValue(n).trim();
+            return { text: v('--text-main'), muted: v('--text-muted'), grid: v('--border'),
+                     primary: v('--primary'), success: v('--success'), warning: v('--warning'), danger: v('--danger') };
+        }
 
         // Theme Toggle Logic
         const themeToggle = document.getElementById('themeToggle');

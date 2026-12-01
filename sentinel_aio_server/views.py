@@ -5,6 +5,7 @@ from django.shortcuts import render, get_object_or_404
 from django.core.paginator import Paginator
 from django.contrib import messages
 from django.shortcuts import redirect
+from django.urls import reverse
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -12,11 +13,19 @@ from rest_framework.permissions import AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser, FileUploadParser
 import os
 
-from .models import RawFrameUpload, DeviceDiagnostic, DeviceImage, DeviceCommand, UploadLog, Device
+from .models import RawFrameUpload, DeviceDiagnostic, DeviceImage, DeviceCommand, UploadLog, Device, ServerEvent
+from .imaging import get_boxes, draw_boxes_on_file
+from .storage import ensure_media_room, log_event, storage_summary, delete_image
+from . import diag_utils
 from django.utils import timezone
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from django.db.models.functions import TruncDate
-from django.db.models import Count
+from django.db.models import Count, Q, Sum
+from django.http import FileResponse, Http404
+from django.views.decorators.http import require_POST
+from django.contrib.admin.views.decorators import staff_member_required
+import hashlib
+import tempfile
 import json
 import pytz
 import csv
@@ -245,6 +254,7 @@ class SimpleUploadView(APIView):
                 status_code=500,
                 filename=uploaded_file.name if uploaded_file else None
             )
+            log_event("ERROR", "UPLOAD", f"Raw frame upload failed: {e}", device_id=device_id)
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -328,6 +338,10 @@ class DiagnosticUploadView(APIView):
                 accel_x=mspm0.get("accel_x"),
                 accel_y=mspm0.get("accel_y"),
                 accel_z=mspm0.get("accel_z"),
+                # Newer firmware fields (filterable columns)
+                fw_version=(str(stm.get("fw"))[:32] if stm.get("fw") is not None else None),
+                reset_cause=(str(stm.get("reset_cause"))[:32] if stm.get("reset_cause") is not None else None),
+                connectivity=(str(stm.get("connectivity"))[:20] if stm.get("connectivity") is not None else None),
                 # STM Connectivity
                 lte_stat=stm.get("lte_stat"),
                 lte_sig=csq_to_dbm(stm.get("lte_sig")),
@@ -344,6 +358,7 @@ class DiagnosticUploadView(APIView):
 
             perform_retroactive_linking(diagnostic)
             register_device_activity(device_id)
+            record_health_events(diagnostic)
 
             # 3. Check for pending commands
             response_data = {
@@ -397,6 +412,7 @@ class DiagnosticUploadView(APIView):
                 error_message=str(e),
                 status_code=500
             )
+            log_event("ERROR", "UPLOAD", f"Diagnostic upload failed: {e}", device_id=device_id)
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -416,11 +432,10 @@ class DeviceImageUploadView(APIView):
         try:
             if isinstance(request.data, bytes) and request.data:
                 from django.core.files.uploadedfile import InMemoryUploadedFile
-                import io
-                
+
                 # Use filename from query params if available, else a default
                 fname = request.query_params.get("filename", "upload.bin")
-                
+
                 uploaded_file = InMemoryUploadedFile(
                     file=io.BytesIO(request.data),
                     field_name="file",
@@ -442,6 +457,7 @@ class DeviceImageUploadView(APIView):
                     error_message=error_msg,
                     status_code=400
                 )
+                log_event("WARNING", "UPLOAD", "Image upload with no file content", device_id=device_id)
                 return Response({
                     "error": error_msg,
                     "debug_data_type": str(type(request.data)),
@@ -457,13 +473,73 @@ class DeviceImageUploadView(APIView):
                 # Also decode existing name if it came from octet-stream block
                 uploaded_file.name = decode_wifi_filename(uploaded_file.name)
 
-            device_timestamp = parse_device_timestamp(uploaded_file.name)
+            original_name = os.path.basename(uploaded_file.name)
+            device_timestamp = parse_device_timestamp(original_name)
+
+            # --- Fingerprint the upload (detect retransmissions) ---
+            hasher = hashlib.sha256()
+            for chunk in uploaded_file.chunks():
+                hasher.update(chunk)
+            digest = hasher.hexdigest()
+            size = uploaded_file.size or 0
+            uploaded_file.seek(0)
+
+            identical = DeviceImage.objects.filter(device_id=device_id, sha256=digest).order_by('id').first()
+            if identical:
+                # Byte-identical retransmission: don't store it twice.
+                identical.retransmit_count += 1
+                identical.last_retransmit_at = timezone.now()
+                identical.save(update_fields=['retransmit_count', 'last_retransmit_at'])
+                register_device_activity(device_id)
+                UploadLog.objects.create(
+                    device_id=device_id, upload_type='IMAGE', success=True, status_code=201,
+                    filename=original_name, error_message=f"Retransmission of image #{identical.id} (not stored again)",
+                )
+                log_event("INFO", "DUPLICATE",
+                          f"Image '{original_name}' retransmitted (identical to #{identical.id}, x{identical.retransmit_count})",
+                          device_id=device_id, image=identical, dedupe_hours=0)
+                # 201 so firmware treats it as delivered and stops retrying.
+                return Response({
+                    "message": "Image already received (retransmission ignored)",
+                    "id": identical.id,
+                    "device_id": device_id,
+                    "filename": original_name,
+                    "duplicate": True,
+                }, status=status.HTTP_201_CREATED)
+
+            # --- Media budget: images must never starve the diagnostics DB ---
+            ok, used, limit = ensure_media_room(size, device_id=device_id)
+            if not ok:
+                msg = (f"Media storage budget full ({used // (1024 * 1024)} / {limit // (1024 * 1024)} MB) - "
+                       f"image rejected. Diagnostics are still accepted.")
+                UploadLog.objects.create(device_id=device_id, upload_type='IMAGE', success=False,
+                                         error_message=msg, status_code=507, filename=original_name)
+                log_event("ERROR", "STORAGE", "Media storage budget full - images are being rejected",
+                          device_id=None, details={"used": used, "limit": limit})
+                return Response({"error": msg}, status=507)
+
+            # Same filename as an earlier image but different bytes -> flag it
+            same_name = None
+            if device_timestamp:  # skip generic names like upload.bin
+                same_name = DeviceImage.objects.filter(
+                    device_id=device_id, original_filename=original_name
+                ).order_by('id').first()
 
             image = DeviceImage.objects.create(
                 image_file=uploaded_file,
                 device_id=device_id,
-                device_timestamp=device_timestamp
+                device_timestamp=device_timestamp,
+                original_filename=original_name,
+                file_size=size,
+                sha256=digest,
+                is_duplicate=bool(same_name),
+                duplicate_of=same_name,
             )
+
+            if same_name:
+                log_event("WARNING", "DUPLICATE",
+                          f"Image name '{original_name}' already on server as #{same_name.id} but content differs (stored as #{image.id})",
+                          device_id=device_id, image=image, dedupe_hours=0)
 
             link_to_diagnostic(image)
             register_device_activity(device_id)
@@ -473,14 +549,15 @@ class DeviceImageUploadView(APIView):
                 upload_type='IMAGE',
                 success=True,
                 status_code=201,
-                filename=uploaded_file.name
+                filename=original_name
             )
 
             return Response({
                 "message": "Image received successfully",
                 "id": image.id,
                 "device_id": device_id,
-                "filename": uploaded_file.name,
+                "filename": original_name,
+                "duplicate_name": bool(same_name),
                 "parser_used": request.content_type
             }, status=status.HTTP_201_CREATED)
         except Exception as e:
@@ -492,7 +569,20 @@ class DeviceImageUploadView(APIView):
                 status_code=500,
                 filename=uploaded_file.name if uploaded_file else None
             )
+            log_event("ERROR", "UPLOAD", f"Image upload failed: {e}", device_id=device_id)
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def record_health_events(diagnostic):
+    """Store WARNING/ERROR findings of an incoming diagnostic as ServerEvents."""
+    try:
+        for issue in diag_utils.health_checks(diagnostic.raw_payload, diagnostic.received_at,
+                                              diagnostic.device_timestamp):
+            if issue["level"] in ("WARNING", "ERROR"):
+                log_event(issue["level"], issue["category"], issue["message"],
+                          device_id=diagnostic.device_id, diagnostic=diagnostic)
+    except Exception:
+        pass
 
 
 # -------------------------------------------------
@@ -501,212 +591,215 @@ class DeviceImageUploadView(APIView):
 
 def draw_boxes_on_device_image(device_image, diagnostic):
     """
-    Draws bounding boxes from the diagnostic onto the device image.
-    Tries OpenCV (to match 'ai helpers' exactly) and falls back to Pillow.
+    Draws bounding boxes from the diagnostic onto the device image (Pillow only).
     """
     if device_image.boxes_drawn:
         return False
     if not device_image.image_file or not diagnostic.raw_payload:
         return False
-        
+    boxes = get_boxes(diagnostic.raw_payload)
+    if not boxes:
+        return False
     try:
-        boxes = diagnostic.raw_payload.get("STM", {}).get("boundingBoxes", [])
-        if not boxes:
-            return False
-    except Exception:
+        drawn = draw_boxes_on_file(device_image.image_file.path, boxes)
+    except Exception as e:
+        log_event("WARNING", "UPLOAD", f"Could not draw bounding boxes on image #{device_image.id}: {e}",
+                  device_id=device_image.device_id, image=device_image)
         return False
-        
-    image_path = device_image.image_file.path
-    if not os.path.exists(image_path):
+    if not drawn:
         return False
+    device_image.boxes_drawn = True
+    fields = ['boxes_drawn']
+    try:
+        device_image.file_size = os.path.getsize(device_image.image_file.path)
+        fields.append('file_size')
+    except OSError:
+        pass
+    device_image.save(update_fields=fields)
+    return True
 
-    # Try OpenCV first (matches user's AI helpers setup)
-    try:
-        import cv2
-        import numpy as np
-        
-        image = cv2.imread(image_path)
-        if image is not None:
-            img_height, img_width = image.shape[:2]
-            box_color  = (0, 255, 0)
-            font       = cv2.FONT_HERSHEY_SIMPLEX
-            font_scale = 0.35
-            thickness  = 1
-            
-            for box in boxes:
-                x_start = int(box["bx"])
-                y_start = int(box["by"])
-                width   = int(box["bw"])
-                height  = int(box["bh"])
-                conf    = box["%conf"]
-                
-                x_end = x_start + width
-                y_end = y_start + height
-                
-                # Clamp to image boundaries
-                x_start = max(0, x_start)
-                y_start = max(0, y_start)
-                x_end   = min(img_width,  x_end)
-                y_end   = min(img_height, y_end)
-                
-                # Draw the bounding box
-                cv2.rectangle(image, (x_start, y_start), (x_end, y_end), box_color, 2)
-                
-                # Confidence label above the box
-                conf_text = f"{conf}%"
-                (text_w, text_h), _ = cv2.getTextSize(conf_text, font, font_scale, thickness)
-                
-                # Small solid green background strip for the text
-                label_x1 = x_start
-                label_y1 = max(0, y_start - text_h - 6)
-                label_x2 = x_start + text_w + 6
-                label_y2 = y_start
-                
-                cv2.rectangle(image, (label_x1, label_y1), (label_x2, label_y2), box_color, -1)
-                cv2.putText(image, conf_text,
-                            (label_x1 + 3, label_y2 - 3),
-                            font, font_scale, (0, 0, 0), thickness)
-            
-            cv2.imwrite(image_path, image)
-            device_image.boxes_drawn = True
-            device_image.save(update_fields=['boxes_drawn'])
-            return True
-    except ImportError:
-        pass
-    except Exception:
-        pass
-        
-    # Fallback to Pillow (extremely robust and works out-of-the-box)
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-        
-        img = Image.open(image_path)
-        draw = ImageDraw.Draw(img)
-        img_width, img_height = img.size
-        box_color = (0, 255, 0)
-        
-        font = ImageFont.load_default()
-        
-        for box in boxes:
-            x_start = int(box.get("bx", 0))
-            y_start = int(box.get("by", 0))
-            width   = int(box.get("bw", 0))
-            height  = int(box.get("bh", 0))
-            conf    = box.get("%conf", 0)
-            
-            x_end = x_start + width
-            y_end = y_start + height
-            
-            x_start = max(0, x_start)
-            y_start = max(0, y_start)
-            x_end   = min(img_width, x_end)
-            y_end   = min(img_height, y_end)
-            
-            draw.rectangle([x_start, y_start, x_end, y_end], outline=box_color, width=2)
-            
-            conf_text = f"{conf}%"
-            if hasattr(draw, 'textbbox'):
-                left, top, right, bottom = draw.textbbox((0, 0), conf_text, font=font)
-                text_w = right - left
-                text_h = bottom - top
-            else:
-                text_w, text_h = draw.textsize(conf_text, font=font)
-                
-            label_x1 = x_start
-            label_y1 = max(0, y_start - text_h - 6)
-            label_x2 = x_start + text_w + 6
-            label_y2 = y_start
-            
-            draw.rectangle([label_x1, label_y1, label_x2, label_y2], fill=box_color)
-            draw.text((label_x1 + 3, label_y1 + 3), conf_text, fill=(0, 0, 0), font=font)
-            
-        img.save(image_path)
-        device_image.boxes_drawn = True
-        device_image.save(update_fields=['boxes_drawn'])
-        return True
-    except Exception:
-        return False
+
+# Device timestamps: diagnostics carry seconds (YYYYMMDDHHMMSS) but image
+# filenames are often minute precision (YYYYMMDDHHMM) - so match within a window.
+DEVICE_TS_WINDOW = timedelta(minutes=3)
+# Last resort: match by server arrival time, but only if the device clocks don't disagree badly.
+ARRIVAL_WINDOW = timedelta(seconds=60)
+ARRIVAL_MAX_DEVICE_DRIFT = timedelta(minutes=10)
+
+
+def _link(instance, diagnostic):
+    instance.linked_diagnostic = diagnostic
+    instance.save(update_fields=['linked_diagnostic'])
+    if isinstance(instance, DeviceImage):
+        draw_boxes_on_device_image(instance, diagnostic)
+
+
+def _nearest_by_device_ts(qs, ts):
+    candidates = qs.filter(device_timestamp__range=(ts - DEVICE_TS_WINDOW, ts + DEVICE_TS_WINDOW))
+    return min(candidates, key=lambda d: abs((d.device_timestamp - ts).total_seconds()), default=None)
+
+
+def _compatible(ts_a, ts_b):
+    return ts_a is None or ts_b is None or abs(ts_a - ts_b) <= ARRIVAL_MAX_DEVICE_DRIFT
 
 
 def link_to_diagnostic(instance):
     """
-    Search for a DeviceDiagnostic record from the same device.
-    Prioritizes exact match on device_timestamp (firmware time).
-    Falls back to ±60s window on uploaded_at (server reception time).
+    Find the DeviceDiagnostic for an image / raw frame from the same device:
+      1. exact device timestamp
+      2. nearest device timestamp within +-3 min (minute-precision filenames)
+      3. server arrival within +-60 s, if device timestamps don't contradict it
+    If nothing matches yet, the diagnostic will pick it up when it arrives
+    (perform_retroactive_linking).
     """
-    # 1. Try exact timestamp match first (The new reliable way)
-    if instance.device_timestamp:
-        diagnostic = DeviceDiagnostic.objects.filter(
-            device_id=instance.device_id,
-            device_timestamp=instance.device_timestamp
-        ).first()
+    same_device = DeviceDiagnostic.objects.filter(device_id=instance.device_id)
+    ts = instance.device_timestamp
+    if ts:
+        diagnostic = same_device.filter(device_timestamp=ts).first() or _nearest_by_device_ts(same_device, ts)
         if diagnostic:
-            instance.linked_diagnostic = diagnostic
-            instance.save()
-            if isinstance(instance, DeviceImage):
-                draw_boxes_on_device_image(instance, diagnostic)
+            _link(instance, diagnostic)
             return
 
-    # 2. Fallback to temporal proximity window
-    time_window = timedelta(seconds=60)
     anchor_time = instance.uploaded_at or timezone.now()
-    
-    diagnostic = DeviceDiagnostic.objects.filter(
-        device_id=instance.device_id,
-        received_at__range=(anchor_time - time_window, anchor_time + time_window)
-    ).order_by('received_at').first()
-
-    if diagnostic:
-        instance.linked_diagnostic = diagnostic
-        instance.save()
-        if isinstance(instance, DeviceImage):
-            draw_boxes_on_device_image(instance, diagnostic)
+    for diagnostic in same_device.filter(
+        received_at__range=(anchor_time - ARRIVAL_WINDOW, anchor_time + ARRIVAL_WINDOW)
+    ).order_by('received_at'):
+        if _compatible(ts, diagnostic.device_timestamp):
+            _link(instance, diagnostic)
+            return
 
 
 def perform_retroactive_linking(diagnostic):
     """
-    When a diagnostic arrives, check for orphaned media.
-    Matches by device_timestamp first, then falls back to uploaded_at window.
+    When a diagnostic arrives, adopt orphaned media that belongs to it
+    (same tiers as link_to_diagnostic, seen from the other side).
     """
-    # 1. Match by exact device_timestamp
-    if diagnostic.device_timestamp:
-        RawFrameUpload.objects.filter(
-            device_id=diagnostic.device_id,
-            device_timestamp=diagnostic.device_timestamp,
-            linked_diagnostic__isnull=True
-        ).update(linked_diagnostic=diagnostic)
+    ts = diagnostic.device_timestamp
+    for model in (RawFrameUpload, DeviceImage):
+        orphans = model.objects.filter(device_id=diagnostic.device_id, linked_diagnostic__isnull=True)
+        if ts:
+            for item in orphans.filter(device_timestamp__range=(ts - DEVICE_TS_WINDOW, ts + DEVICE_TS_WINDOW)):
+                # only adopt it if no other diagnostic is a closer match
+                best = _nearest_by_device_ts(
+                    DeviceDiagnostic.objects.filter(device_id=diagnostic.device_id), item.device_timestamp)
+                if best is None or best.id == diagnostic.id:
+                    _link(item, diagnostic)
+        start, end = diagnostic.received_at - ARRIVAL_WINDOW, diagnostic.received_at + ARRIVAL_WINDOW
+        for item in orphans.filter(linked_diagnostic__isnull=True, uploaded_at__range=(start, end)):
+            if _compatible(item.device_timestamp, ts):
+                _link(item, diagnostic)
 
-        orphaned_images = DeviceImage.objects.filter(
-            device_id=diagnostic.device_id,
-            device_timestamp=diagnostic.device_timestamp,
-            linked_diagnostic__isnull=True
-        )
-        for img in orphaned_images:
-            img.linked_diagnostic = diagnostic
-            img.save()
-            draw_boxes_on_device_image(img, diagnostic)
 
-    # 2. Fallback to window-based linking for orphans still unlinked
-    time_window = timedelta(seconds=60)
-    start_time = diagnostic.received_at - time_window
-    end_time = diagnostic.received_at + time_window
+# -------------------------------------------------
+# Filtering / pagination helpers (shared by all list pages)
+# -------------------------------------------------
 
-    RawFrameUpload.objects.filter(
-        device_id=diagnostic.device_id,
-        linked_diagnostic__isnull=True,
-        uploaded_at__range=(start_time, end_time)
-    ).update(linked_diagnostic=diagnostic)
+PAGE_SIZES = (24, 50, 100, 200)
 
-    orphaned_images_window = DeviceImage.objects.filter(
-        device_id=diagnostic.device_id,
-        linked_diagnostic__isnull=True,
-        uploaded_at__range=(start_time, end_time)
-    )
-    for img in orphaned_images_window:
-        img.linked_diagnostic = diagnostic
-        img.save()
-        draw_boxes_on_device_image(img, diagnostic)
 
+def _parse_date(value):
+    try:
+        return date.fromisoformat((value or '').strip())
+    except ValueError:
+        return None
+
+
+def known_devices():
+    ids = set(Device.objects.values_list('device_id', flat=True))
+    ids |= set(DeviceDiagnostic.objects.values_list('device_id', flat=True).distinct())
+    ids |= set(DeviceImage.objects.exclude(device_id__isnull=True).values_list('device_id', flat=True).distinct())
+    return sorted(i for i in ids if i)
+
+
+def apply_common_filters(qs, params, date_field, device_field='device_id'):
+    """device (exact), q (contains), from/to (inclusive dates)."""
+    f = {
+        'device': (params.get('device') or '').strip(),
+        'q': (params.get('q') or '').strip(),
+        'from': (params.get('from') or '').strip(),
+        'to': (params.get('to') or '').strip(),
+    }
+    if f['device']:
+        qs = qs.filter(**{device_field: f['device']})
+    if f['q']:
+        qs = qs.filter(**{f'{device_field}__icontains': f['q']})
+    d_from, d_to = _parse_date(f['from']), _parse_date(f['to'])
+    if d_from:
+        qs = qs.filter(**{f'{date_field}__date__gte': d_from})
+    if d_to:
+        qs = qs.filter(**{f'{date_field}__date__lte': d_to})
+    return qs, f
+
+
+def image_filters(qs, params):
+    qs, f = apply_common_filters(qs, params, 'uploaded_at')
+    f['linked'] = params.get('linked', '')
+    f['dup'] = params.get('dup', '')
+    f['boxes'] = params.get('boxes', '')
+    if f['linked'] == 'yes':
+        qs = qs.filter(linked_diagnostic__isnull=False)
+    elif f['linked'] == 'no':
+        qs = qs.filter(linked_diagnostic__isnull=True)
+    if f['dup'] == 'name':
+        qs = qs.filter(is_duplicate=True)
+    elif f['dup'] == 'retx':
+        qs = qs.filter(retransmit_count__gt=0)
+    elif f['dup'] == 'any':
+        qs = qs.filter(Q(is_duplicate=True) | Q(retransmit_count__gt=0))
+    if f['boxes'] == '1':
+        qs = qs.filter(boxes_drawn=True)
+    return qs, f
+
+
+def diagnostic_filters(qs, params):
+    qs, f = apply_common_filters(qs, params, 'received_at')
+    f['trigger'] = (params.get('trigger') or '').strip()
+    f['reset'] = (params.get('reset') or '').strip()
+    f['fw'] = (params.get('fw') or '').strip()
+    if f['trigger']:
+        qs = qs.filter(wake_trigger=f['trigger'])
+    if f['reset']:
+        qs = qs.filter(reset_cause=f['reset'])
+    if f['fw']:
+        qs = qs.filter(fw_version=f['fw'])
+    return qs, f
+
+
+def event_filters(qs, params):
+    qs, f = apply_common_filters(qs, params, 'timestamp')
+    f['level'] = params.get('level', '')
+    f['category'] = params.get('category', '')
+    if f['level'] == 'problems':
+        qs = qs.filter(level__in=['WARNING', 'ERROR'])
+    elif f['level']:
+        qs = qs.filter(level=f['level'])
+    if f['category']:
+        qs = qs.filter(category=f['category'])
+    return qs, f
+
+
+def uploadlog_filters(qs, params):
+    qs, f = apply_common_filters(qs, params, 'timestamp')
+    f['type'] = params.get('type', '')
+    f['result'] = params.get('result', '')
+    if f['type']:
+        qs = qs.filter(upload_type=f['type'])
+    if f['result'] == 'ok':
+        qs = qs.filter(success=True)
+    elif f['result'] == 'fail':
+        qs = qs.filter(success=False)
+    return qs, f
+
+
+def paginate(request, qs, default_size):
+    try:
+        size = int(request.GET.get('per_page', default_size))
+    except ValueError:
+        size = default_size
+    if size not in PAGE_SIZES:
+        size = default_size
+    paginator = Paginator(qs, size)
+    return paginator.get_page(request.GET.get('page')), size
 
 
 # -------------------------------------------------
@@ -715,16 +808,15 @@ def perform_retroactive_linking(diagnostic):
 
 def view_uploads(request):
     """List all uploaded raw frames with pagination"""
-    uploads = RawFrameUpload.objects.all().order_by('-uploaded_at')
-    
-    # Pagination - 20 items per page
-    paginator = Paginator(uploads, 20)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-    
+    uploads, filters = apply_common_filters(RawFrameUpload.objects.all(), request.GET, 'uploaded_at')
+    uploads = uploads.order_by('-uploaded_at')
+    page_obj, per_page = paginate(request, uploads, 24)
     return render(request, 'view_uploads.html', {
         'page_obj': page_obj,
-        'total_count': uploads.count()
+        'total_count': page_obj.paginator.count,
+        'filters': filters,
+        'devices': known_devices(),
+        'per_page': per_page,
     })
 
 
@@ -736,7 +828,7 @@ def dashboard_view(request):
     """Main dashboard with summary analytics"""
     recent_diagnostics = DeviceDiagnostic.objects.all().order_by('-received_at')[:10]
     recent_images = DeviceImage.objects.all().order_by('-uploaded_at')[:8]
-    
+
     # Last 7 days chart data
     seven_days_ago = timezone.now() - timedelta(days=7)
     daily_intake = DeviceDiagnostic.objects.filter(received_at__gte=seven_days_ago) \
@@ -744,14 +836,20 @@ def dashboard_view(request):
         .values('date') \
         .annotate(count=Count('id')) \
         .order_by('date')
-    
-    chart_labels = []
-    chart_data = []
+    daily_images = dict(
+        DeviceImage.objects.filter(uploaded_at__gte=seven_days_ago)
+        .annotate(date=TruncDate('uploaded_at')).values('date')
+        .annotate(count=Count('id')).values_list('date', 'count')
+    )
+
+    chart_labels, chart_data, chart_images = [], [], []
     for entry in daily_intake:
         if entry['date']:
             chart_labels.append(entry['date'].strftime('%b %d'))
             chart_data.append(entry['count'])
-    
+            chart_images.append(daily_images.get(entry['date'], 0))
+
+    day_ago = timezone.now() - timedelta(hours=24)
     context = {
         'device_count': Device.objects.count(),
         'diagnostic_count': DeviceDiagnostic.objects.count(),
@@ -759,37 +857,59 @@ def dashboard_view(request):
         'raw_frame_count': RawFrameUpload.objects.count(),
         'recent_diagnostics': recent_diagnostics,
         'recent_images': recent_images,
+        'recent_issues': ServerEvent.objects.filter(level__in=['WARNING', 'ERROR'])[:8],
+        'issues_24h': ServerEvent.objects.filter(level__in=['WARNING', 'ERROR'], timestamp__gte=day_ago).count(),
+        'failed_uploads_24h': UploadLog.objects.filter(success=False, timestamp__gte=day_ago).count(),
+        'storage': storage_summary(),
         'activity_labels': json.dumps(chart_labels),
         'activity_data': json.dumps(chart_data),
+        'activity_images': json.dumps(chart_images),
     }
     return render(request, 'dashboard.html', context)
 
 
+def _expected_interval_minutes(diag):
+    try:
+        v = int(diag.cfg_wake_interval or 0)
+    except (TypeError, ValueError):
+        v = 0
+    return v if v > 0 else None
+
+
 def device_list_view(request):
     """List of unique devices and their last status"""
-    from django.db.models import Max, OuterRef, Subquery
-    
+    from django.db.models import OuterRef, Subquery
+
     query = request.GET.get('q', '')
-    
+
     # Subquery to get the latest diagnostic for each device
     latest_diag_ids = DeviceDiagnostic.objects.filter(
         device_id=OuterRef('device_id')
     ).order_by('-received_at').values('id')[:1]
 
-    # Distinct device list with their latest status
-    device_stats = DeviceDiagnostic.objects.filter(
-        id__in=Subquery(latest_diag_ids)
-    )
-    
+    device_stats = DeviceDiagnostic.objects.filter(id__in=Subquery(latest_diag_ids))
     if query:
         device_stats = device_stats.filter(device_id__icontains=query)
-        
     device_stats = list(device_stats.order_by('-received_at'))
-    
+
+    week_ago = timezone.now() - timedelta(days=7)
+    issue_counts = dict(
+        ServerEvent.objects.filter(level__in=['WARNING', 'ERROR'], timestamp__gte=week_ago)
+        .values('device_id').annotate(n=Count('id')).values_list('device_id', 'n')
+    )
+    image_counts = dict(DeviceImage.objects.values('device_id').annotate(n=Count('id')).values_list('device_id', 'n'))
+
     now = timezone.now()
-    thirty_mins_ago = now - timedelta(minutes=30)
     for device in device_stats:
-        device.is_online = device.received_at >= thirty_mins_ago if device.received_at else False
+        interval = _expected_interval_minutes(device)
+        # Online = seen within 3 wake intervals (min 30 min)
+        window = max(30, 3 * interval) if interval else 30
+        age_min = (now - device.received_at).total_seconds() / 60 if device.received_at else None
+        device.is_online = age_min is not None and age_min <= window
+        device.is_overdue = age_min is not None and interval and age_min > 3 * interval
+        device.age_minutes = int(age_min) if age_min is not None else None
+        device.issue_count = issue_counts.get(device.device_id, 0)
+        device.image_count = image_counts.get(device.device_id, 0)
 
     return render(request, 'device_list.html', {'devices': device_stats, 'query': query})
 
@@ -798,51 +918,371 @@ def device_detail_view(request, device_id):
     """Detailed view for a specific device (charts + images)"""
     diagnostics = DeviceDiagnostic.objects.filter(device_id=device_id).order_by('-received_at')
     images = DeviceImage.objects.filter(device_id=device_id).order_by('-uploaded_at')[:20]
-    
-    # Prepare data for Chart.js (last 20 points, ordered chronologically)
-    latest_20 = diagnostics[:20]
-    chart_data = sorted(list(latest_20.values('received_at', 'soc', 'vbat', 'btmp', 'vchg')), key=lambda x: x['received_at'])
-    
+    latest = diagnostics.first()
+
+    # Dynamic chart: every numeric field found in the payloads becomes selectable
+    try:
+        n_points = max(10, min(500, int(request.GET.get('points', 100))))
+    except ValueError:
+        n_points = 100
+    recent = list(diagnostics.only('id', 'received_at', 'device_timestamp', 'raw_payload')[:n_points])[::-1]
+    times, series, ids = [], {}, []
+    for i, d in enumerate(recent):
+        t = d.device_timestamp or d.received_at
+        times.append(t.isoformat() if t else None)
+        ids.append(d.id)
+        for path, val in diag_utils.numeric_series_point(d.raw_payload).items():
+            series.setdefault(path, [None] * len(recent))[i] = val
+    metric_labels = {p: diag_utils.metric_label(p) for p in series}
+    chart = {
+        'times': times, 'ids': ids, 'series': series,
+        'labels': dict(sorted(metric_labels.items(), key=lambda kv: kv[1].lower())),
+        'default': [p for p in ('MSPM0.soc', 'MSPM0.vbat', 'MSPM0.btmp') if p in series],
+    }
+
+    latest_sections = diag_utils.build_sections(latest.raw_payload) if latest else []
+    latest_issues = diag_utils.health_checks(latest.raw_payload, latest.received_at, latest.device_timestamp) if latest else []
+    interval = _expected_interval_minutes(latest) if latest else None
+    age_min = (timezone.now() - latest.received_at).total_seconds() / 60 if latest else None
+
     return render(request, 'device_detail.html', {
         'device_id': device_id,
         'diagnostics': diagnostics[:50],
+        'diagnostic_total': diagnostics.count(),
+        'image_total': DeviceImage.objects.filter(device_id=device_id).count(),
         'images': images,
-        'chart_data_json': json.dumps(chart_data, default=str),
-        'latest': diagnostics.first()
+        'chart_json': chart,
+        'n_points': n_points,
+        'latest': latest,
+        'latest_sections': latest_sections,
+        'latest_issues': latest_issues,
+        'events': ServerEvent.objects.filter(device_id=device_id)[:15],
+        'is_overdue': bool(interval and age_min and age_min > 3 * interval),
+        'age_minutes': int(age_min) if age_min is not None else None,
     })
 
 
 def diagnostic_list_view(request):
-    """Paginated list of all diagnostics"""
-    query = request.GET.get('q', '')
-    diags = DeviceDiagnostic.objects.all()
-    
-    if query:
-        diags = diags.filter(device_id__icontains=query)
-        
-    diags = diags.order_by('-received_at')
-    paginator = Paginator(diags, 50)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-    
-    return render(request, 'diagnostic_list.html', {'page_obj': page_obj, 'query': query})
+    """Paginated list of all diagnostics with filters"""
+    diags, filters = diagnostic_filters(DeviceDiagnostic.objects.all(), request.GET)
+    diags = diags.annotate(image_count=Count('images')).order_by('-received_at')
+    page_obj, per_page = paginate(request, diags, 50)
+    base = DeviceDiagnostic.objects
+    return render(request, 'diagnostic_list.html', {
+        'page_obj': page_obj,
+        'query': filters['q'],
+        'filters': filters,
+        'per_page': per_page,
+        'devices': known_devices(),
+        'triggers': sorted(t for t in base.values_list('wake_trigger', flat=True).distinct() if t),
+        'resets': sorted(t for t in base.values_list('reset_cause', flat=True).distinct() if t),
+        'fws': sorted(t for t in base.values_list('fw_version', flat=True).distinct() if t),
+    })
+
+
+SENSITIVE_PATHS_NOTE = "Passwords are hidden by default"
 
 
 def diagnostic_detail_view(request, diag_id):
-    """Full breakdown of a single diagnostic record"""
+    """Full breakdown of a single diagnostic record - rendered dynamically from the payload"""
     diag = get_object_or_404(DeviceDiagnostic, id=diag_id)
-    return render(request, 'diagnostic_detail.html', {'diag': diag})
+    same_dev = DeviceDiagnostic.objects.filter(device_id=diag.device_id)
+    prev_diag = same_dev.filter(received_at__lt=diag.received_at).order_by('-received_at').first()
+    next_diag = same_dev.filter(received_at__gt=diag.received_at).order_by('received_at').first()
+    payload = diag.raw_payload or {}
+    raw_json = json.dumps(_mask_secrets(payload), indent=2)
+    return render(request, 'diagnostic_detail.html', {
+        'diag': diag,
+        'sections': diag_utils.build_sections(payload),
+        'issues': diag_utils.health_checks(payload, diag.received_at, diag.device_timestamp),
+        'boxes': [dict(b, conf=b.get('%conf', b.get('conf'))) for b in get_boxes(payload)],
+        'raw_json': raw_json,
+        'prev_diag': prev_diag,
+        'next_diag': next_diag,
+        'events': diag.events.all()[:20],
+    })
+
+
+def _mask_secrets(obj):
+    if isinstance(obj, dict):
+        return {k: ('********' if diag_utils.is_secret(k) and v not in (None, '') else _mask_secrets(v))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_mask_secrets(i) for i in obj]
+    return obj
 
 
 def image_gallery_view(request):
-    """Full gallery of all uploaded images"""
-    images = DeviceImage.objects.all().order_by('-uploaded_at')
-    paginator = Paginator(images, 24)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-    
-    return render(request, 'image_gallery.html', {'page_obj': page_obj})
+    """Full gallery of all uploaded images with filters"""
+    images, filters = image_filters(DeviceImage.objects.select_related('linked_diagnostic'), request.GET)
+    images = images.order_by('-uploaded_at')
+    page_obj, per_page = paginate(request, images, 24)
+    return render(request, 'image_gallery.html', {
+        'page_obj': page_obj,
+        'filters': filters,
+        'per_page': per_page,
+        'devices': known_devices(),
+    })
 
+
+# -------------------------------------------------
+# Server logs (events + upload log)
+# -------------------------------------------------
+
+def server_logs_view(request):
+    tab = request.GET.get('tab', 'events')
+    if tab == 'uploads':
+        qs, filters = uploadlog_filters(UploadLog.objects.all(), request.GET)
+    else:
+        tab = 'events'
+        qs, filters = event_filters(ServerEvent.objects.all(), request.GET)
+    page_obj, per_page = paginate(request, qs, 50)
+    day_ago = timezone.now() - timedelta(hours=24)
+    return render(request, 'server_logs.html', {
+        'tab': tab,
+        'page_obj': page_obj,
+        'filters': filters,
+        'per_page': per_page,
+        'devices': known_devices(),
+        'levels': ServerEvent.LEVELS,
+        'categories': ServerEvent.CATEGORIES,
+        'upload_types': UploadLog.UPLOAD_TYPES,
+        'errors_24h': ServerEvent.objects.filter(level='ERROR', timestamp__gte=day_ago).count(),
+        'warnings_24h': ServerEvent.objects.filter(level='WARNING', timestamp__gte=day_ago).count(),
+        'failed_uploads_24h': UploadLog.objects.filter(success=False, timestamp__gte=day_ago).count(),
+    })
+
+
+def _stamp():
+    return timezone.now().strftime('%Y%m%d_%H%M')
+
+
+def server_logs_download(request):
+    """CSV of the currently filtered log range (events or uploads)."""
+    tab = request.GET.get('tab', 'events')
+    response = HttpResponse(content_type='text/csv')
+    writer = csv.writer(response)
+    if tab == 'uploads':
+        qs, _ = uploadlog_filters(UploadLog.objects.all(), request.GET)
+        response['Content-Disposition'] = f'attachment; filename="upload_log_{_stamp()}.csv"'
+        writer.writerow(['id', 'timestamp_utc', 'device_id', 'type', 'success', 'status_code', 'filename', 'error'])
+        for r in qs.iterator():
+            writer.writerow([r.id, r.timestamp.isoformat(), r.device_id, r.upload_type, r.success,
+                             r.status_code, r.filename, r.error_message])
+    else:
+        qs, _ = event_filters(ServerEvent.objects.all(), request.GET)
+        response['Content-Disposition'] = f'attachment; filename="server_events_{_stamp()}.csv"'
+        writer.writerow(['id', 'timestamp_utc', 'level', 'category', 'device_id', 'message',
+                         'repeat_count', 'diagnostic_id', 'image_id', 'details'])
+        for e in qs.iterator():
+            d = e.details if isinstance(e.details, dict) else {}
+            writer.writerow([e.id, e.timestamp.isoformat(), e.level, e.category, e.device_id, e.message,
+                             d.get('count', 1), e.diagnostic_id, e.image_id, json.dumps(e.details) if e.details else ''])
+    return response
+
+
+# -------------------------------------------------
+# Storage & data management (exports + clearing)
+# -------------------------------------------------
+
+CLEAR_TARGETS = {
+    'images': ('Images', 'uploaded_at'),
+    'diagnostics': ('Diagnostics', 'received_at'),
+    'raw_frames': ('Raw frames', 'uploaded_at'),
+    'upload_logs': ('Upload log', 'timestamp'),
+    'events': ('Server events', 'timestamp'),
+}
+
+
+def _clear_queryset(target, params):
+    if target == 'images':
+        return image_filters(DeviceImage.objects.all(), params)[0]
+    if target == 'diagnostics':
+        return diagnostic_filters(DeviceDiagnostic.objects.all(), params)[0]
+    if target == 'raw_frames':
+        return apply_common_filters(RawFrameUpload.objects.all(), params, 'uploaded_at')[0]
+    if target == 'upload_logs':
+        return apply_common_filters(UploadLog.objects.all(), params, 'timestamp')[0]
+    if target == 'events':
+        return apply_common_filters(ServerEvent.objects.all(), params, 'timestamp')[0]
+    raise Http404
+
+
+def data_management_view(request):
+    preview = None
+    form = {'target': 'images', 'device': '', 'from': '', 'to': '', 'with_media': ''}
+    if request.method == 'POST':
+        if not (request.user.is_authenticated and request.user.is_staff):
+            messages.error(request, "Log in as a staff user (System Admin) to clear data.")
+            return redirect(f"{reverse('admin:login')}?next={request.path}")
+        form.update({k: request.POST.get(k, '') for k in form})
+        target = form['target']
+        if target not in CLEAR_TARGETS:
+            raise Http404
+        qs = _clear_queryset(target, request.POST)
+        count = qs.count()
+        if request.POST.get('action') == 'delete':
+            if request.POST.get('confirm', '').strip().upper() != 'DELETE':
+                messages.error(request, "Type DELETE to confirm.")
+            elif request.POST.get('expected') != str(count):
+                messages.error(request, "The selection changed since the preview - check the new count and confirm again.")
+            else:
+                deleted = _perform_clear(target, qs, with_media=bool(form['with_media']))
+                log_event("WARNING", "ADMIN",
+                          f"{request.user.username} cleared {deleted} {CLEAR_TARGETS[target][0].lower()} "
+                          f"(device={form['device'] or 'all'}, from={form['from'] or '-'}, to={form['to'] or '-'})",
+                          dedupe_hours=0)
+                messages.success(request, f"Deleted {deleted} {CLEAR_TARGETS[target][0].lower()}.")
+                return redirect('data_management')
+        preview = {'count': count, 'label': CLEAR_TARGETS[target][0]}
+        if target == 'images':
+            preview['bytes'] = qs.aggregate(s=Sum('file_size'))['s'] or 0
+        if target == 'diagnostics' and form['with_media']:
+            preview['media'] = DeviceImage.objects.filter(linked_diagnostic__in=qs).count()
+
+    return render(request, 'data_management.html', {
+        'storage': storage_summary(),
+        'devices': known_devices(),
+        'targets': [(k, v[0]) for k, v in CLEAR_TARGETS.items()],
+        'form': form,
+        'preview': preview,
+        'can_clear': request.user.is_authenticated and request.user.is_staff,
+    })
+
+
+def _perform_clear(target, qs, with_media=False):
+    n = 0
+    if target == 'images':
+        for img in qs.iterator():
+            delete_image(img)
+            n += 1
+    elif target == 'raw_frames':
+        for fr in qs.iterator():
+            if fr.raw_file:
+                try:
+                    fr.raw_file.delete(save=False)
+                except Exception:
+                    pass
+            fr.delete()
+            n += 1
+    elif target == 'diagnostics':
+        if with_media:
+            for img in DeviceImage.objects.filter(linked_diagnostic__in=qs):
+                delete_image(img)
+            for fr in RawFrameUpload.objects.filter(linked_diagnostic__in=qs):
+                if fr.raw_file:
+                    try:
+                        fr.raw_file.delete(save=False)
+                    except Exception:
+                        pass
+                fr.delete()
+        n = qs.count()
+        qs.delete()
+    else:
+        n = qs.count()
+        qs.delete()
+    return n
+
+
+def _zip_response(build, filename):
+    """Build a zip into a temp file (not RAM) and stream it back."""
+    tmp = tempfile.TemporaryFile()
+    with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+        build(zf)
+    tmp.seek(0)
+    return FileResponse(tmp, as_attachment=True, filename=filename, content_type='application/zip')
+
+
+def export_images_zip(request):
+    qs, f = image_filters(DeviceImage.objects.all(), request.GET)
+    qs = qs.order_by('uploaded_at')
+
+    def build(zf):
+        manifest = io.StringIO()
+        w = csv.writer(manifest)
+        w.writerow(['id', 'device_id', 'original_filename', 'zip_path', 'captured_utc', 'received_utc',
+                    'width', 'height', 'bytes', 'linked_diagnostic_id', 'boxes_drawn',
+                    'duplicate_name_of', 'retransmit_count'])
+        for img in qs.iterator():
+            if not img.image_file:
+                continue
+            try:
+                path = img.image_file.path
+            except Exception:
+                continue
+            if not os.path.exists(path):
+                continue
+            ts = (img.device_timestamp or img.uploaded_at).strftime('%Y%m%d_%H%M%S')
+            arc = f"{img.device_id or 'unknown'}/{ts}_{img.id}_{img.display_name}"
+            zf.write(path, arc, compress_type=zipfile.ZIP_STORED)  # JPEGs don't compress
+            w.writerow([img.id, img.device_id, img.original_filename, arc,
+                        img.device_timestamp.isoformat() if img.device_timestamp else '',
+                        img.uploaded_at.isoformat(), img.width, img.height, img.file_size,
+                        img.linked_diagnostic_id or '', img.boxes_drawn,
+                        img.duplicate_of_id or '', img.retransmit_count])
+        zf.writestr('manifest.csv', manifest.getvalue())
+
+    tag = f"_{f['device']}" if f['device'] else ''
+    return _zip_response(build, f"images{tag}_{_stamp()}.zip")
+
+
+def _diagnostics_csv(qs, out):
+    """Write a CSV with one column per payload field (union of all fields seen)."""
+    rows, columns = [], []
+    seen = set()
+    for d in qs.iterator():
+        flat = diag_utils.flatten_payload(_mask_secrets(d.raw_payload or {}))
+        rows.append((d, flat))
+        for k in flat:
+            if k not in seen:
+                seen.add(k)
+                columns.append(k)
+    w = csv.writer(out)
+    w.writerow(['id', 'device_id', 'received_utc', 'device_timestamp_utc', 'linked_images'] + columns)
+    for d, flat in rows:
+        w.writerow([d.id, d.device_id, d.received_at.isoformat(),
+                    d.device_timestamp.isoformat() if d.device_timestamp else '',
+                    ' '.join(str(i) for i in d.images.values_list('id', flat=True))]
+                   + [flat.get(c, '') for c in columns])
+
+
+def export_diagnostics_zip(request):
+    qs, f = diagnostic_filters(DeviceDiagnostic.objects.all(), request.GET)
+    qs = qs.order_by('received_at')
+
+    def build(zf):
+        out = io.StringIO()
+        _diagnostics_csv(qs, out)
+        zf.writestr('diagnostics.csv', out.getvalue())
+        for d in qs.iterator():
+            ts = (d.device_timestamp or d.received_at).strftime('%Y%m%d_%H%M%S')
+            zf.writestr(f"{d.device_id}/{ts}_diag_{d.id}.json",
+                        json.dumps(_mask_secrets(d.raw_payload or {}), indent=2))
+
+    tag = f"_{f['device']}" if f['device'] else ''
+    return _zip_response(build, f"diagnostics{tag}_{_stamp()}.zip")
+
+
+def export_diagnostics_csv(request):
+    qs, f = diagnostic_filters(DeviceDiagnostic.objects.all(), request.GET)
+    response = HttpResponse(content_type='text/csv')
+    tag = f"_{f['device']}" if f['device'] else ''
+    response['Content-Disposition'] = f'attachment; filename="diagnostics{tag}_{_stamp()}.csv"'
+    _diagnostics_csv(qs.order_by('received_at'), response)
+    return response
+
+
+def relink_image_view(request, img_id):
+    """Manually retry linking an orphan image to a diagnostic (and drawing boxes)."""
+    img = get_object_or_404(DeviceImage, id=img_id)
+    if request.method == 'POST':
+        link_to_diagnostic(img)
+        img.refresh_from_db()
+        if img.linked_diagnostic_id:
+            messages.success(request, f"Image #{img.id} linked to diagnostic #{img.linked_diagnostic_id}.")
+        else:
+            messages.warning(request, f"No matching diagnostic found for image #{img.id} yet.")
+    return redirect(request.POST.get('next') or 'image_gallery')
 
 
 # -------------------------------------------------
@@ -945,9 +1385,28 @@ def device_configure_view(request, device_id):
     latest_cmd = DeviceCommand.objects.filter(device_id=device_id, command_type='CONFIG').order_by('-created_at').first()
     latest_diag = DeviceDiagnostic.objects.filter(device_id=device_id).order_by('-received_at').first()
     
+    # Pre-fill with what the device ACTUALLY reports, then the last command, then safe defaults.
+    # (Never fall back to 4200 mV blindly - this hardware reports vreg 3600 mV.)
+    cmd = latest_cmd.payload if latest_cmd else {}
+    field_map = [
+        ('wake_interval_minutes', 'cfg_wake_interval', 10),
+        ('vreg_mV', 'cfg_vreg', 3600),
+        ('ichg_mA', 'cfg_ichg', 500),
+        ('iindpm_mA', 'cfg_iindpm', 1500),
+        ('vindpm_mV', 'cfg_vindpm', 4500),
+        ('vsysmin_mV', 'cfg_vsysmin', 3500),
+        ('iprechg_mA', 'cfg_iprechg', 50),
+        ('iterm_mA', 'cfg_iterm', 50),
+    ]
+    values = {}
+    for key, diag_field, default in field_map:
+        reported = getattr(latest_diag, diag_field, None) if latest_diag else None
+        values[key] = reported if reported is not None else cmd.get(key, default)
+
     context = {
         'device_id': device_id,
-        'config': latest_cmd.payload if latest_cmd else {},
+        'config': values,
+        'last_command': latest_cmd,
         'current': latest_diag
     }
     return render(request, 'device_configure.html', context)
@@ -1041,7 +1500,8 @@ def download_diagnostic_json_view(request, diag_id):
     diag = get_object_or_404(DeviceDiagnostic, id=diag_id)
     
     # Prettify the JSON for easier reading
-    json_content = json.dumps(diag.raw_payload, indent=4)
+    # Passwords (Wi-Fi / AP) are masked - the dashboard has no login.
+    json_content = json.dumps(_mask_secrets(diag.raw_payload), indent=4)
     
     response = HttpResponse(
         json_content,
@@ -1059,31 +1519,9 @@ def download_diagnostic_json_view(request, diag_id):
 
 
 def download_device_diagnostics_view(request, device_id):
-    """Export all diagnostics for a device as a CSV file"""
-    diagnostics = DeviceDiagnostic.objects.filter(device_id=device_id).order_by('-received_at')
-    
+    """Export all diagnostics for a device as a CSV file (every payload field as a column)"""
+    diagnostics = DeviceDiagnostic.objects.filter(device_id=device_id).order_by('received_at')
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="{device_id}_diagnostics.csv"'
-    
-    writer = csv.writer(response)
-    
-    # Headers - using some key fields
-    headers = [
-        'ID', 'Received At', 'Device Timestamp', 'SOC', 'SOH', 'Cycles', 
-        'VBat (mV)', 'IBat (mA)', 'VChg (mV)', 'VSys (mV)', 'IChg (mA)',
-        'GTmp (C)', 'CTmp (C)', 'BTmp (dC)', 'State', 'Wake', 'LTE Stat', 'LTE Sig'
-    ]
-    writer.writerow(headers)
-    
-    for d in diagnostics:
-        writer.writerow([
-            d.id,
-            d.received_at.isoformat() if d.received_at else '',
-            d.device_timestamp.isoformat() if d.device_timestamp else '',
-            d.soc, d.soh, d.cycles,
-            d.vbat, d.ibat, d.vchg, d.vsys, d.ichg,
-            d.gtmp, d.ctmp, d.btmp,
-            d.state, d.wake, d.lte_stat, d.lte_sig
-        ])
-        
+    _diagnostics_csv(diagnostics, response)
     return response

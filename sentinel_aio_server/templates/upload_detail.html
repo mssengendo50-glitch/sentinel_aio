@@ -38,11 +38,11 @@
 <div class="dashboard-grid animate-in" style="grid-template-columns: 2fr 1fr; animation-delay: 0.1s;">
     <div class="card">
         <div class="card-title">File Content Preview</div>
-        <div style="background: #000; padding: 1.5rem; border-radius: 8px; border: 1px solid var(--border); max-height: 500px; overflow-y: auto;">
+        <div class="code" style="max-height: 500px; overflow-y: auto; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem;">
             {% if error %}
             <div class="badge badge-danger" style="margin-bottom: 1rem;">{{ error }}</div>
             {% endif %}
-            <pre class="mono" style="font-size: 0.85rem; color: #88ee88; white-space: pre-wrap; word-break: break-all;">{{ content|default:"Empty or non-text file." }}</pre>
+            <pre class="mono" style="font-size: 0.85rem; color: var(--code-fg); white-space: pre-wrap; word-break: break-all;">{{ content|default:"Empty or non-text file." }}</pre>
         </div>
     </div>
 

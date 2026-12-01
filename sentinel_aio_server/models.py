@@ -10,8 +10,8 @@ class Device(models.Model):
 
 class DeviceDiagnostic(models.Model):
     # Identity
-    device_id = models.CharField(max_length=50)
-    received_at = models.DateTimeField(auto_now_add=True)
+    device_id = models.CharField(max_length=50, db_index=True)
+    received_at = models.DateTimeField(auto_now_add=True, db_index=True)
     device_timestamp = models.DateTimeField(null=True, blank=True)
     raw_payload = models.JSONField(blank=True, null=True)
 
@@ -70,7 +70,7 @@ class DeviceDiagnostic(models.Model):
     wake_trigger = models.CharField(max_length=50, null=True, blank=True)
 
     # Sensors
-    lux = models.IntegerField(null=True, blank=True)
+    lux = models.FloatField(null=True, blank=True)
     accel_x = models.IntegerField(null=True, blank=True)
     accel_y = models.IntegerField(null=True, blank=True)
     accel_z = models.IntegerField(null=True, blank=True)
@@ -80,7 +80,13 @@ class DeviceDiagnostic(models.Model):
     battstat = models.CharField(max_length=20, null=True, blank=True)
     chgflags = models.CharField(max_length=20, null=True, blank=True)
     faultflags = models.CharField(max_length=20, null=True, blank=True)
-    chgstat = models.CharField(max_length=20, null=True, blank=True)
+    chgstat = models.CharField(max_length=64, null=True, blank=True)
+
+    # Newer firmware fields promoted to columns so they can be filtered on.
+    # (Everything else stays in raw_payload and is rendered dynamically.)
+    fw_version = models.CharField(max_length=32, null=True, blank=True)
+    reset_cause = models.CharField(max_length=32, null=True, blank=True)
+    connectivity = models.CharField(max_length=20, null=True, blank=True)
 
     def __str__(self):
         return f"Diagnostic for {self.device_id} at {self.received_at.isoformat()}"
@@ -111,6 +117,13 @@ class DeviceDiagnostic(models.Model):
 
     @property
     def connection_type(self):
+        if self.connectivity:
+            c = self.connectivity.lower().replace('-', '')
+            if 'wifi' in c:
+                return "WiFi"
+            if 'lte' in c or 'cell' in c:
+                return "LTE"
+            return self.connectivity
         if self.lte_stat == 1:
             return "LTE"
         elif self.lte_stat == 0:
@@ -205,8 +218,10 @@ class DeviceDiagnostic(models.Model):
             except ValueError:
                 pass
 
-        # 4. BQ25628E Charge Status
-        if self.chgstat:
+        # 4. BQ25628E Charge Status (newer firmware sends text, older sends hex)
+        if self.chgstat and not str(self.chgstat).lower().startswith('0x'):
+            alerts.append({'type': 'INFO', 'msg': f"Charger: {self.chgstat}"})
+        elif self.chgstat:
             try:
                 # Based on bits 4:3
                 val = int(self.chgstat, 16)
@@ -248,8 +263,28 @@ class DeviceImage(models.Model):
     linked_diagnostic = models.ForeignKey(DeviceDiagnostic, on_delete=models.SET_NULL, null=True, blank=True, related_name='images')
     boxes_drawn = models.BooleanField(default=False)
 
+    # Retransmission / duplicate tracking
+    original_filename = models.CharField(max_length=255, blank=True, null=True, db_index=True)
+    file_size = models.BigIntegerField(null=True, blank=True)
+    sha256 = models.CharField(max_length=64, blank=True, null=True, db_index=True)
+    # True when another image from this device already had the same original filename
+    # but different bytes (e.g. a re-capture or a corrupted earlier transfer).
+    is_duplicate = models.BooleanField(default=False)
+    duplicate_of = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='duplicates')
+    # How many times byte-identical copies were re-sent (not stored again).
+    retransmit_count = models.PositiveIntegerField(default=0)
+    last_retransmit_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['device_id', 'uploaded_at'])]
+
     def __str__(self):
         return f"Image from {self.device_id} at {self.uploaded_at.isoformat()}"
+
+    @property
+    def display_name(self):
+        import os
+        return self.original_filename or os.path.basename(self.image_file.name or '')
 
     @property
     def megapixels(self):
@@ -298,3 +333,37 @@ class UploadLog(models.Model):
     def __str__(self):
         status = "Success" if self.success else "Failed"
         return f"{self.upload_type} from {self.device_id} at {self.timestamp} - {status}"
+
+
+class ServerEvent(models.Model):
+    """
+    Server-side log of things worth noticing: failed uploads, storage limits,
+    duplicate images, and health problems detected in incoming diagnostics.
+    """
+    LEVELS = [('INFO', 'Info'), ('WARNING', 'Warning'), ('ERROR', 'Error')]
+    CATEGORIES = [
+        ('UPLOAD', 'Upload'),
+        ('STORAGE', 'Storage'),
+        ('DUPLICATE', 'Duplicate image'),
+        ('HEALTH', 'Device health'),
+        ('POWER', 'Power / battery'),
+        ('RADIO', 'Radio / LoRa / LTE'),
+        ('FIRMWARE', 'Firmware / model'),
+        ('CLOCK', 'Clock'),
+        ('ADMIN', 'Admin action'),
+    ]
+
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    level = models.CharField(max_length=10, choices=LEVELS, default='INFO', db_index=True)
+    category = models.CharField(max_length=20, choices=CATEGORIES, default='UPLOAD', db_index=True)
+    device_id = models.CharField(max_length=50, blank=True, null=True, db_index=True)
+    message = models.CharField(max_length=500)
+    details = models.JSONField(blank=True, null=True)
+    diagnostic = models.ForeignKey(DeviceDiagnostic, on_delete=models.SET_NULL, null=True, blank=True, related_name='events')
+    image = models.ForeignKey(DeviceImage, on_delete=models.SET_NULL, null=True, blank=True, related_name='events')
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"[{self.level}] {self.category} {self.device_id or ''}: {self.message}"
