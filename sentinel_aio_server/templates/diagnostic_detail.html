@@ -113,11 +113,17 @@ details.raw summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
         {% endfor %}
         </div>
         {% if boxes %}
-        <div style="flex: 0 1 320px; min-width: 260px;">
-            <div class="small text-muted" style="text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; margin-bottom: 0.5rem;">Detected ({{ boxes|length }})</div>
-            <table class="mini-table" style="width: auto;"><thead><tr><th>#</th><th>Confidence</th><th>x</th><th>y</th><th>w</th><th>h</th></tr></thead><tbody>
-            {% for b in boxes %}<tr><td>{{ forloop.counter }}</td><td class="mono" style="font-weight: 700; color: var(--success);">{{ b.conf }}%</td><td class="mono">{{ b.bx }}</td><td class="mono">{{ b.by }}</td><td class="mono">{{ b.bw }}</td><td class="mono">{{ b.bh }}</td></tr>{% endfor %}
-            </tbody></table>
+        <div style="flex: 0 1 340px; min-width: 260px;">
+            <div class="small text-muted" style="text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; margin-bottom: 0.6rem;">What was detected</div>
+            {% for b in boxes %}
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 0.8rem; margin-bottom: 0.5rem; border: 1px solid var(--border); border-left: 4px solid var(--success); border-radius: 8px; background: var(--bg-sunken);">
+                <div>
+                    <div style="font-size: 1.1rem; font-weight: 700;">{{ b.name }}</div>
+                    <div class="mono small text-muted">x {{ b.bx }} · y {{ b.by }} · {{ b.bw }}×{{ b.bh }} px</div>
+                </div>
+                <span class="badge badge-success" style="font-size: 0.95rem;">{{ b.conf }}%</span>
+            </div>
+            {% endfor %}
         </div>
         {% endif %}
     </div>

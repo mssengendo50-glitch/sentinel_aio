@@ -14,7 +14,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, FileUploadParser
 import os
 
 from .models import RawFrameUpload, DeviceDiagnostic, DeviceImage, DeviceCommand, UploadLog, Device, ServerEvent
-from .imaging import get_boxes, draw_boxes_on_file
+from .imaging import get_boxes, draw_boxes_on_file, box_name, box_conf
 from .storage import ensure_media_room, log_event, storage_summary, delete_image
 from . import diag_utils
 from django.utils import timezone
@@ -942,7 +942,7 @@ def diagnostic_detail_view(request, diag_id):
         'diag': diag,
         'sections': diag_utils.build_sections(payload),
         'issues': diag_utils.health_checks(payload, diag.received_at, diag.device_timestamp),
-        'boxes': [dict(b, conf=b.get('%conf', b.get('conf'))) for b in get_boxes(payload)],
+        'boxes': [dict(b, conf=box_conf(b), name=box_name(b) or 'Object') for b in get_boxes(payload)],
         'raw_json': raw_json,
         'prev_diag': prev_diag,
         'next_diag': next_diag,

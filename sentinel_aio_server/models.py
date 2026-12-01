@@ -274,6 +274,15 @@ class DeviceImage(models.Model):
         return f"Image from {self.device_id} at {self.uploaded_at.isoformat()}"
 
     @property
+    def detections(self):
+        """[{'name', 'conf'}] from the linked diagnostic's bounding boxes."""
+        from .imaging import get_boxes, box_name, box_conf
+        diag = self.linked_diagnostic
+        if not diag:
+            return []
+        return [{'name': box_name(b) or 'Object', 'conf': box_conf(b)} for b in get_boxes(diag.raw_payload)]
+
+    @property
     def display_name(self):
         import os
         return self.original_filename or os.path.basename(self.image_file.name or '')

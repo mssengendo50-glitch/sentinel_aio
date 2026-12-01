@@ -14,7 +14,7 @@ TEXT_COLOR = (0, 0, 0)
 
 def _load_font(img_height):
     """Scale the label with the image so it stays readable on 5MP frames."""
-    size = max(12, img_height // 60)
+    size = max(14, img_height // 40)
     for name in ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "arial.ttf"):
         try:
             return ImageFont.truetype(name, size)
@@ -24,6 +24,19 @@ def _load_font(img_height):
         return ImageFont.load_default(size=size)  # Pillow >= 10.1
     except TypeError:
         return ImageFont.load_default()
+
+
+def box_name(box):
+    """Class label of a detection (firmware uses "name"; accept a few aliases)."""
+    for k in ("name", "label", "class", "cls"):
+        v = box.get(k)
+        if v not in (None, ""):
+            return str(v)
+    return ""
+
+
+def box_conf(box):
+    return box.get("%conf", box.get("conf", box.get("confidence", "?")))
 
 
 def get_boxes(payload):
@@ -60,7 +73,8 @@ def draw_boxes_on_file(image_path, boxes, output_path=None):
             y1 = y0 + int(box.get("bh", 0))
         except (TypeError, ValueError):
             continue
-        conf = box.get("%conf", box.get("conf", "?"))
+        conf = box_conf(box)
+        name = box_name(box)
 
         x0, y0 = max(0, x0), max(0, y0)
         x1, y1 = min(img_w - 1, x1), min(img_h - 1, y1)
@@ -69,7 +83,7 @@ def draw_boxes_on_file(image_path, boxes, output_path=None):
 
         draw.rectangle([x0, y0, x1, y1], outline=BOX_COLOR, width=line_w)
 
-        label = f"{conf}%"
+        label = f"{name} {conf}%" if name else f"{conf}%"
         left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
         tw, th = right - left, bottom - top
         pad = 3

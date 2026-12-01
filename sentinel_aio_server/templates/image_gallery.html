@@ -132,7 +132,7 @@ padding: 1rem;
             <img src="{{ img.image_file.url }}" alt="Device Capture" class="zoomable" loading="lazy"
                 onclick="openViewer('{{ img.image_file.url }}', '{{ img.device_id }}', '{{ img.display_name|escapejs }} | Captured: {{ img.device_timestamp|date:'Y-m-d H:i:s' }} | Received: {{ img.uploaded_at|date:'Y-m-d H:i:s' }}')">
             <div class="img-flags">
-                {% if img.boxes_drawn %}<span class="badge f-ok">Detections</span>{% endif %}
+                {% for d in img.detections %}<span class="badge f-ok">{{ d.name }} {{ d.conf }}%</span>{% endfor %}
             </div>
         </div>
         <div class="image-info">
