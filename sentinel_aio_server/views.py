@@ -24,7 +24,6 @@ from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404
 from django.views.decorators.http import require_POST
 from django.contrib.admin.views.decorators import staff_member_required
-import hashlib
 import tempfile
 import json
 import pytz
@@ -476,36 +475,7 @@ class DeviceImageUploadView(APIView):
             original_name = os.path.basename(uploaded_file.name)
             device_timestamp = parse_device_timestamp(original_name)
 
-            # --- Fingerprint the upload (detect retransmissions) ---
-            hasher = hashlib.sha256()
-            for chunk in uploaded_file.chunks():
-                hasher.update(chunk)
-            digest = hasher.hexdigest()
             size = uploaded_file.size or 0
-            uploaded_file.seek(0)
-
-            identical = DeviceImage.objects.filter(device_id=device_id, sha256=digest).order_by('id').first()
-            if identical:
-                # Byte-identical retransmission: don't store it twice.
-                identical.retransmit_count += 1
-                identical.last_retransmit_at = timezone.now()
-                identical.save(update_fields=['retransmit_count', 'last_retransmit_at'])
-                register_device_activity(device_id)
-                UploadLog.objects.create(
-                    device_id=device_id, upload_type='IMAGE', success=True, status_code=201,
-                    filename=original_name, error_message=f"Retransmission of image #{identical.id} (not stored again)",
-                )
-                log_event("INFO", "DUPLICATE",
-                          f"Image '{original_name}' retransmitted (identical to #{identical.id}, x{identical.retransmit_count})",
-                          device_id=device_id, image=identical, dedupe_hours=0)
-                # 201 so firmware treats it as delivered and stops retrying.
-                return Response({
-                    "message": "Image already received (retransmission ignored)",
-                    "id": identical.id,
-                    "device_id": device_id,
-                    "filename": original_name,
-                    "duplicate": True,
-                }, status=status.HTTP_201_CREATED)
 
             # --- Media budget: images must never starve the diagnostics DB ---
             ok, used, limit = ensure_media_room(size, device_id=device_id)
@@ -518,28 +488,13 @@ class DeviceImageUploadView(APIView):
                           device_id=None, details={"used": used, "limit": limit})
                 return Response({"error": msg}, status=507)
 
-            # Same filename as an earlier image but different bytes -> flag it
-            same_name = None
-            if device_timestamp:  # skip generic names like upload.bin
-                same_name = DeviceImage.objects.filter(
-                    device_id=device_id, original_filename=original_name
-                ).order_by('id').first()
-
             image = DeviceImage.objects.create(
                 image_file=uploaded_file,
                 device_id=device_id,
                 device_timestamp=device_timestamp,
                 original_filename=original_name,
                 file_size=size,
-                sha256=digest,
-                is_duplicate=bool(same_name),
-                duplicate_of=same_name,
             )
-
-            if same_name:
-                log_event("WARNING", "DUPLICATE",
-                          f"Image name '{original_name}' already on server as #{same_name.id} but content differs (stored as #{image.id})",
-                          device_id=device_id, image=image, dedupe_hours=0)
 
             link_to_diagnostic(image)
             register_device_activity(device_id)
@@ -557,7 +512,6 @@ class DeviceImageUploadView(APIView):
                 "id": image.id,
                 "device_id": device_id,
                 "filename": original_name,
-                "duplicate_name": bool(same_name),
                 "parser_used": request.content_type
             }, status=status.HTTP_201_CREATED)
         except Exception as e:
@@ -734,18 +688,11 @@ def apply_common_filters(qs, params, date_field, device_field='device_id'):
 def image_filters(qs, params):
     qs, f = apply_common_filters(qs, params, 'uploaded_at')
     f['linked'] = params.get('linked', '')
-    f['dup'] = params.get('dup', '')
     f['boxes'] = params.get('boxes', '')
     if f['linked'] == 'yes':
         qs = qs.filter(linked_diagnostic__isnull=False)
     elif f['linked'] == 'no':
         qs = qs.filter(linked_diagnostic__isnull=True)
-    if f['dup'] == 'name':
-        qs = qs.filter(is_duplicate=True)
-    elif f['dup'] == 'retx':
-        qs = qs.filter(retransmit_count__gt=0)
-    elif f['dup'] == 'any':
-        qs = qs.filter(Q(is_duplicate=True) | Q(retransmit_count__gt=0))
     if f['boxes'] == '1':
         qs = qs.filter(boxes_drawn=True)
     return qs, f
@@ -1201,8 +1148,7 @@ def export_images_zip(request):
         manifest = io.StringIO()
         w = csv.writer(manifest)
         w.writerow(['id', 'device_id', 'original_filename', 'zip_path', 'captured_utc', 'received_utc',
-                    'width', 'height', 'bytes', 'linked_diagnostic_id', 'boxes_drawn',
-                    'duplicate_name_of', 'retransmit_count'])
+                    'width', 'height', 'bytes', 'linked_diagnostic_id', 'boxes_drawn'])
         for img in qs.iterator():
             if not img.image_file:
                 continue
@@ -1218,8 +1164,7 @@ def export_images_zip(request):
             w.writerow([img.id, img.device_id, img.original_filename, arc,
                         img.device_timestamp.isoformat() if img.device_timestamp else '',
                         img.uploaded_at.isoformat(), img.width, img.height, img.file_size,
-                        img.linked_diagnostic_id or '', img.boxes_drawn,
-                        img.duplicate_of_id or '', img.retransmit_count])
+                        img.linked_diagnostic_id or '', img.boxes_drawn])
         zf.writestr('manifest.csv', manifest.getvalue())
 
     tag = f"_{f['device']}" if f['device'] else ''

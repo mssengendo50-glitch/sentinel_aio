@@ -214,7 +214,6 @@ text-transform: uppercase;
         <div class="gallery-item zoomable"
             onclick="openViewer('{{ img.image_file.url }}', '{{ device_id }}', 'Captured: {{ img.device_timestamp|date:'Y-m-d H:i:s' }}')">
             <img src="{{ img.image_file.url }}" alt="Capture" loading="lazy">
-            {% if img.retransmit_count or img.is_duplicate %}<span class="badge" style="position: absolute; top: 0.5rem; left: 0.5rem; background: rgba(154,103,0,0.92); color: #fff;">{% if img.is_duplicate %}DUP NAME{% else %}RE-SENT ×{{ img.retransmit_count }}{% endif %}</span>{% endif %}
             <div class="gallery-timestamp">
                 <div style="display: flex; justify-content: space-between;">
                     <span>{{ img.device_timestamp|date:"Y-m-d H:i"|default:img.uploaded_at|date:"H:i" }}</span>

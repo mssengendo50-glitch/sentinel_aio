@@ -1,4 +1,3 @@
-import hashlib
 import os
 
 from django.db import migrations
@@ -32,13 +31,6 @@ def backfill(apps, schema_editor):
             if img.file_size is None:
                 img.file_size = os.path.getsize(path)
                 changed.append('file_size')
-            if not img.sha256:
-                h = hashlib.sha256()
-                with open(path, 'rb') as f:
-                    for chunk in iter(lambda: f.read(65536), b''):
-                        h.update(chunk)
-                img.sha256 = h.hexdigest()
-                changed.append('sha256')
         if changed:
             img.save(update_fields=changed)
 

@@ -20,7 +20,7 @@ MB = 1024 * 1024
 
 
 def media_limit_bytes():
-    return int(getattr(settings, "MEDIA_STORAGE_LIMIT_MB", 250)) * MB
+    return int(getattr(settings, "MEDIA_STORAGE_LIMIT_MB", 350)) * MB
 
 
 def overflow_policy():
@@ -91,8 +91,6 @@ def storage_summary():
         "quota_bytes": quota,
         "app_total": media_used + other_media + database,
         "policy": overflow_policy(),
-        "duplicate_images": DeviceImage.objects.filter(is_duplicate=True).count(),
-        "retransmitted_images": DeviceImage.objects.filter(retransmit_count__gt=0).count(),
     }
 
 

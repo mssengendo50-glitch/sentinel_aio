@@ -15,9 +15,9 @@ class DeviceDiagnosticAdmin(admin.ModelAdmin):
 @admin.register(models.DeviceImage)
 class DeviceImageAdmin(admin.ModelAdmin):
     list_display = ['uploaded_at', 'device_id', 'original_filename', 'linked_diagnostic', 'width', 'height',
-                    'file_size', 'retransmit_count', 'is_duplicate', 'boxes_drawn']
-    list_filter = ['device_id', 'uploaded_at', 'is_duplicate', 'boxes_drawn']
-    search_fields = ['device_id', 'original_filename', 'sha256']
+                    'file_size', 'boxes_drawn']
+    list_filter = ['device_id', 'uploaded_at', 'boxes_drawn']
+    search_fields = ['device_id', 'original_filename']
 
 @admin.register(models.DeviceCommand)
 class DeviceCommandAdmin(admin.ModelAdmin):

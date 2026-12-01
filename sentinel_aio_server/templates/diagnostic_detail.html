@@ -105,8 +105,6 @@ details.raw summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
             </div>
             <div style="display: flex; gap: 0.35rem; margin-top: 0.4rem; flex-wrap: wrap;">
                 {% if img.boxes_drawn %}<span class="badge badge-success">Boxes drawn</span>{% endif %}
-                {% if img.retransmit_count %}<span class="badge badge-warning">Retransmitted ×{{ img.retransmit_count }}</span>{% endif %}
-                {% if img.is_duplicate %}<span class="badge badge-danger">Duplicate name</span>{% endif %}
             </div>
         </div>
         {% empty %}

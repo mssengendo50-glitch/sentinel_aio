@@ -263,17 +263,9 @@ class DeviceImage(models.Model):
     linked_diagnostic = models.ForeignKey(DeviceDiagnostic, on_delete=models.SET_NULL, null=True, blank=True, related_name='images')
     boxes_drawn = models.BooleanField(default=False)
 
-    # Retransmission / duplicate tracking
+    # Name as sent by the device (Django may rename the stored file) and its size
     original_filename = models.CharField(max_length=255, blank=True, null=True, db_index=True)
     file_size = models.BigIntegerField(null=True, blank=True)
-    sha256 = models.CharField(max_length=64, blank=True, null=True, db_index=True)
-    # True when another image from this device already had the same original filename
-    # but different bytes (e.g. a re-capture or a corrupted earlier transfer).
-    is_duplicate = models.BooleanField(default=False)
-    duplicate_of = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='duplicates')
-    # How many times byte-identical copies were re-sent (not stored again).
-    retransmit_count = models.PositiveIntegerField(default=0)
-    last_retransmit_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=['device_id', 'uploaded_at'])]
@@ -338,13 +330,12 @@ class UploadLog(models.Model):
 class ServerEvent(models.Model):
     """
     Server-side log of things worth noticing: failed uploads, storage limits,
-    duplicate images, and health problems detected in incoming diagnostics.
+    and health problems detected in incoming diagnostics.
     """
     LEVELS = [('INFO', 'Info'), ('WARNING', 'Warning'), ('ERROR', 'Error')]
     CATEGORIES = [
         ('UPLOAD', 'Upload'),
         ('STORAGE', 'Storage'),
-        ('DUPLICATE', 'Duplicate image'),
         ('HEALTH', 'Device health'),
         ('POWER', 'Power / battery'),
         ('RADIO', 'Radio / LoRa / LTE'),

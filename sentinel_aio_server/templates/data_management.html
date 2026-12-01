@@ -42,8 +42,6 @@
         <div class="kv"><span class="k">Database (diagnostics, logs)</span><span class="v">{{ storage.db_bytes|filesizeformat }}</span></div>
         <div class="kv"><span class="k">Diagnostics</span><span class="v">{{ storage.diag_records }} records</span></div>
         <div class="kv"><span class="k">Upload log / server events</span><span class="v">{{ storage.uploadlog_records }} / {{ storage.event_records }}</span></div>
-        <div class="kv {% if storage.retransmitted_images %}st-warn{% endif %}"><span class="k">Retransmitted images</span><span class="v"><a href="{% url 'image_gallery' %}?dup=retx" style="color: inherit;">{{ storage.retransmitted_images }}</a></span></div>
-        <div class="kv {% if storage.duplicate_images %}st-warn{% endif %}"><span class="k">Duplicate-name images</span><span class="v"><a href="{% url 'image_gallery' %}?dup=name" style="color: inherit;">{{ storage.duplicate_images }}</a></span></div>
         <p class="note" style="margin-top: 0.5rem;">App data total: <strong>{{ storage.app_total|filesizeformat }}</strong>. The PythonAnywhere quota ({{ storage.quota_bytes|filesizeformat }}) also covers code and the virtualenv; check the real total on the PythonAnywhere dashboard.</p>
     </div>
 </div>

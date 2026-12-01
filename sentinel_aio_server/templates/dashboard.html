@@ -57,7 +57,6 @@
         <div class="meter {% if storage.media_pct >= 95 %}bad{% elif storage.media_pct >= 80 %}warn{% endif %}"><div style="width: {{ storage.media_pct }}%;"></div></div>
         <div class="kv" style="margin-top: 0.75rem;"><span class="k">Database (diagnostics + logs)</span><span class="v">{{ storage.db_bytes|filesizeformat }}</span></div>
         <div class="kv"><span class="k">When the image budget is full</span><span class="v">{% if storage.policy == 'prune_oldest' %}delete oldest{% else %}reject new images{% endif %}</span></div>
-        <div class="kv {% if storage.retransmitted_images %}st-warn{% endif %}"><span class="k">Retransmitted images</span><span class="v">{{ storage.retransmitted_images }}</span></div>
     </div>
 </div>
 

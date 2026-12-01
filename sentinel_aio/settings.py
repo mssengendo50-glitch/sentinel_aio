@@ -144,7 +144,7 @@ REST_FRAMEWORK = {
 # Override with environment variables in the WSGI file if needed.
 # ---------------------------------------------------------------------------
 ACCOUNT_QUOTA_MB = int(os.environ.get('SENTINEL_ACCOUNT_QUOTA_MB', 512))
-MEDIA_STORAGE_LIMIT_MB = int(os.environ.get('SENTINEL_MEDIA_LIMIT_MB', 250))
+MEDIA_STORAGE_LIMIT_MB = int(os.environ.get('SENTINEL_MEDIA_LIMIT_MB', 350))
 # 'reject'       -> new images get HTTP 507 when the budget is full (nothing is deleted)
 # 'prune_oldest' -> oldest images are deleted automatically to make room
 MEDIA_OVERFLOW_POLICY = os.environ.get('SENTINEL_MEDIA_OVERFLOW_POLICY', 'reject')
