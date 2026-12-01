@@ -58,9 +58,6 @@
                 <th>Power</th>
                 <th>Trigger</th>
                 <th>Uplink</th>
-                <th>FW</th>
-                <th>Reset</th>
-                <th>Img</th>
                 <th></th>
             </tr>
         </thead>
@@ -81,13 +78,10 @@
                 <td>{% if diag.adapter %}<span class="badge badge-success">DC-IN</span>{% else %}<span class="badge badge-muted">BATT</span>{% endif %}</td>
                 <td>{% if diag.wake_trigger %}<span class="badge {% if diag.wake_trigger == 'pir' %}badge-danger{% else %}badge-primary{% endif %}">{{ diag.wake_trigger }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
                 <td>{{ diag.connection_type }}</td>
-                <td class="mono small">{{ diag.fw_version|default:"—" }}</td>
-                <td class="small">{% if diag.reset_cause %}<span class="{% if 'brown' in diag.reset_cause or 'dog' in diag.reset_cause %}text-warning{% endif %}">{{ diag.reset_cause }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
-                <td class="mono">{% if diag.image_count %}<span class="badge badge-primary">{{ diag.image_count }}</span>{% else %}<span class="text-muted">0</span>{% endif %}</td>
                 <td><a href="{% url 'diagnostic_detail' diag.id %}" class="btn btn-sm">Details</a></td>
             </tr>
             {% empty %}
-            <tr><td colspan="14" class="text-muted" style="text-align: center; padding: 3rem;">No diagnostics match these filters.</td></tr>
+            <tr><td colspan="11" class="text-muted" style="text-align: center; padding: 3rem;">No diagnostics match these filters.</td></tr>
             {% endfor %}
         </tbody>
     </table>
